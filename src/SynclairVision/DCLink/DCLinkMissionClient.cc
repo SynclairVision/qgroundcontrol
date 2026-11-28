@@ -96,7 +96,7 @@ bool knownAction(const QString& action)
         QStringLiteral("missions.capabilities"), QStringLiteral("missions.list"),   QStringLiteral("missions.get"),
         QStringLiteral("missions.create"),       QStringLiteral("missions.update"), QStringLiteral("missions.delete"),
         QStringLiteral("missions.import_route"), QStringLiteral("missions.start"), QStringLiteral("missions.cancel"),
-        QStringLiteral("missions.run_status"),
+        QStringLiteral("missions.run_status"),   QStringLiteral("missions.run_history"),
     };
     return actions.contains(action);
 }
@@ -139,9 +139,10 @@ bool DCLinkMissionClient::busy() const
     return _phase != Phase::Idle;
 }
 
-bool DCLinkMissionClient::readingRunStatus() const
+bool DCLinkMissionClient::readingRunDetails() const
 {
-    return busy() && _action == QStringLiteral("missions.run_status");
+    return busy() && (_action == QStringLiteral("missions.run_status") ||
+                      _action == QStringLiteral("missions.run_history"));
 }
 
 QString DCLinkMissionClient::serviceSession() const
@@ -172,7 +173,7 @@ QString DCLinkMissionClient::request(const QString& action, const QVariantMap& p
     if (_finishing) {
         return {};
     }
-    if (readingRunStatus() && action != QStringLiteral("missions.run_status")) {
+    if (readingRunDetails() && action != _action && action != QStringLiteral("missions.run_status")) {
         _fail({}, false);
     }
     const bool discovery = action == QStringLiteral("missions.capabilities");
@@ -209,7 +210,8 @@ QString DCLinkMissionClient::request(const QString& action, const QVariantMap& p
     }
     const bool mutation = action != QStringLiteral("missions.capabilities") &&
                           action != QStringLiteral("missions.list") && action != QStringLiteral("missions.get") &&
-                          action != QStringLiteral("missions.run_status");
+                          action != QStringLiteral("missions.run_status") &&
+                          action != QStringLiteral("missions.run_history");
     const QJsonObject bindingData{
         {QStringLiteral("host"), _digiview->host()},
         {QStringLiteral("port"), _digiview->port()},

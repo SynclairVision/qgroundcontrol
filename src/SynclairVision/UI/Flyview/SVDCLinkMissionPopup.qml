@@ -18,6 +18,7 @@ Popup {
     readonly property var _entries: visible ? _editor.launchEntries : []
     property var _selection: null
     property var _confirmation: null
+    property bool _historyExpanded: false
     readonly property int _selectedIndex: {
         if (!_selection || _selection.session !== _session)
             return -1
@@ -74,9 +75,13 @@ Popup {
     onClosed: {
         _selection = null
         _confirmation = null
+        _historyExpanded = false
     }
     on_ActiveVehicleChanged: _confirmation = null
-    on_SessionChanged: _confirmation = null
+    on_SessionChanged: {
+        _confirmation = null
+        _historyExpanded = false
+    }
 
     QGCPalette { id: palette }
 
@@ -241,6 +246,75 @@ Popup {
                     enabled: root._startReason.length === 0
                     text: root._confirmation ? qsTr("Confirm Start") : qsTr("Start mission…")
                     onClicked: root._confirmation ? root.confirmStart() : root.prepareStart()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root._editor.runHistoryAvailable && !root._confirmation
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    SVDCLinkButton {
+                        Layout.fillWidth: true
+                        text: root._historyExpanded ? qsTr("Run history ▾") : qsTr("Run history ▸")
+                        onClicked: {
+                            root._historyExpanded = !root._historyExpanded
+                            if (root._historyExpanded)
+                                root._editor.loadRunHistory()
+                        }
+                    }
+
+                    SVDCLinkButton {
+                        visible: root._historyExpanded
+                        enabled: root._editor.canLoadRunHistory
+                        text: qsTr("Update history")
+                        onClicked: root._editor.loadRunHistory()
+                    }
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    text: root._editor.runHistoryStatus
+                    wrapMode: Text.WordWrap
+                    visible: root._historyExpanded && text.length > 0
+                }
+
+                Repeater {
+                    model: root._historyExpanded ? root._editor.runHistory : []
+
+                    ColumnLayout {
+                        id: entry
+
+                        required property var modelData
+
+                        Layout.fillWidth: true
+                        Layout.topMargin: root._margin / 2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            QGCLabel {
+                                Layout.fillWidth: true
+                                text: entry.modelData.title
+                                textFormat: Text.PlainText
+                                font.bold: true
+                            }
+
+                            QGCLabel {
+                                text: entry.modelData.time
+                                textFormat: Text.PlainText
+                            }
+                        }
+
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            text: qsTr("%1 · %2").arg(entry.modelData.location).arg(entry.modelData.reason)
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
                 }
             }
         }

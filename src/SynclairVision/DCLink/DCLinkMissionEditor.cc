@@ -146,7 +146,7 @@ bool DCLinkMissionEditor::readOnly() const
 
 bool DCLinkMissionEditor::busy() const
 {
-    return !_requestId.isEmpty() || (_client->busy() && !_client->readingRunStatus());
+    return !_requestId.isEmpty() || (_client->busy() && !_client->readingRunDetails());
 }
 
 bool DCLinkMissionEditor::canEdit() const
@@ -925,6 +925,10 @@ void DCLinkMissionEditor::_applyMutation(const QVariantMap& data)
 
 void DCLinkMissionEditor::_finished(const QString& id, const QString& action, const QVariantMap& result)
 {
+    if (id == _runHistoryRequest) {
+        _receiveRunHistory(result);
+        return;
+    }
     if (id == _runStatusRequest) {
         _runStatusRequest.clear();
         if (result.value(QStringLiteral("result")).toString() == QStringLiteral("ok")) {

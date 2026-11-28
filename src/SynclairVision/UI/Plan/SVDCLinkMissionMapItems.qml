@@ -17,6 +17,8 @@ Item {
     property var _line: null
     property var _preview: null
     property var _previewLine: null
+    property var _ruleLine: null
+    property var _ruleMarker: null
     readonly property var _points: active && _editor.waypoints.every(point =>
         point && typeof point.latitude_deg === "number" && Number.isFinite(point.latitude_deg)
         && Math.abs(point.latitude_deg) <= 90 && typeof point.longitude_deg === "number"
@@ -26,10 +28,24 @@ Item {
     readonly property var _areas: active && !_editor.readOnly ? _editor.areas.filter(area =>
         area.id !== editingAreaId && area.vertices.length >= 3) : []
     readonly property var _corners: active ? areaOutline : []
+    readonly property var _rulePath: active ? coordinates(ruleFocus?.points || []) : []
+    readonly property var _rulePoint: {
+        if (_rulePath.length === 0 || ruleFocus.percent === null)
+            return QtPositioning.coordinate()
+        const first = _rulePath[0]
+        if (_rulePath.length === 1)
+            return first
+        const last = _rulePath[1]
+        const fraction = ruleFocus.percent / 100
+        const longitudeDelta = (last.longitude - first.longitude + 540) % 360 - 180
+        return QtPositioning.coordinate(first.latitude + (last.latitude - first.latitude) * fraction,
+            (first.longitude + longitudeDelta * fraction + 540) % 360 - 180)
+    }
     required property bool active
     required property bool drawingArea
     required property string editingAreaId
     required property var areaOutline
+    required property var ruleFocus
     required property var mapControl
 
     signal pointSelected
@@ -46,10 +62,14 @@ Item {
             visible: Qt.binding(() => root._corners.length >= 3)
         });
         _previewLine = previewLineComponent.createObject(mapControl);
+        _ruleLine = ruleLineComponent.createObject(mapControl);
+        _ruleMarker = ruleMarkerComponent.createObject(mapControl);
         mapControl.addMapItem(_line);
         mapControl.addMapItem(_radius);
         mapControl.addMapItem(_preview);
         mapControl.addMapItem(_previewLine);
+        mapControl.addMapItem(_ruleLine);
+        mapControl.addMapItem(_ruleMarker);
     }
     Component.onDestruction: {
         if (_line) {
@@ -67,6 +87,14 @@ Item {
         if (_previewLine) {
             mapControl.removeMapItem(_previewLine);
             _previewLine.destroy();
+        }
+        if (_ruleLine) {
+            mapControl.removeMapItem(_ruleLine);
+            _ruleLine.destroy();
+        }
+        if (_ruleMarker) {
+            mapControl.removeMapItem(_ruleMarker);
+            _ruleMarker.destroy();
         }
     }
 
@@ -104,11 +132,13 @@ Item {
 
         MapPolygon {
             required property bool draft
+            property bool highlighted: false
+            readonly property color _outlineColor: highlighted ? palette.buttonHighlight : palette.brandPrimary
 
-            border.color: palette.brandPrimary
-            border.width: ScreenTools.defaultFontPixelWidth * (draft ? 0.35 : 0.2)
-            color: Qt.rgba(palette.brandPrimary.r, palette.brandPrimary.g, palette.brandPrimary.b, draft ? 0.25 : 0.14)
-            z: QGroundControl.zOrderWaypointLines - 1
+            border.color: _outlineColor
+            border.width: ScreenTools.defaultFontPixelWidth * (draft || highlighted ? 0.35 : 0.2)
+            color: Qt.rgba(_outlineColor.r, _outlineColor.g, _outlineColor.b, draft || highlighted ? 0.25 : 0.14)
+            z: QGroundControl.zOrderWaypointLines - (highlighted ? 0.5 : 1)
         }
     }
 
@@ -124,6 +154,68 @@ Item {
         }
     }
 
+    Component {
+        id: ruleLineComponent
+
+        MapPolyline {
+            line.color: palette.buttonHighlight
+            line.width: ScreenTools.defaultFontPixelWidth * 0.65
+            path: root._rulePath
+            visible: root._rulePath.length === 2
+            z: QGroundControl.zOrderWaypointLines + 1
+        }
+    }
+
+    Component {
+        id: ruleMarkerComponent
+
+        MapQuickItem {
+            anchorPoint.x: ring.width / 2
+            anchorPoint.y: ring.height / 2
+            autoFadeIn: false
+            coordinate: root._rulePoint
+            visible: coordinate.isValid
+            z: QGroundControl.zOrderMapItems - 0.5
+
+            sourceItem: Item {
+                width: ring.width
+                height: badge.visible ? ring.height + badge.height : ring.height
+
+                Rectangle {
+                    id: ring
+
+                    width: ScreenTools.defaultFontPixelHeight * 2.25
+                    height: width
+                    radius: width / 2
+                    color: "transparent"
+                    border.color: palette.buttonHighlight
+                    border.width: ScreenTools.defaultFontPixelWidth * 0.4
+                }
+
+                Rectangle {
+                    id: badge
+
+                    anchors.top: ring.bottom
+                    anchors.horizontalCenter: ring.horizontalCenter
+                    width: locationLabel.implicitWidth + ScreenTools.defaultFontPixelWidth * 2
+                    height: locationLabel.implicitHeight + ScreenTools.defaultFontPixelWidth
+                    color: palette.window
+                    border.color: palette.buttonHighlight
+                    radius: ScreenTools.defaultBorderRadius
+                    visible: locationLabel.text.length > 0
+
+                    QGCLabel {
+                        id: locationLabel
+
+                        anchors.centerIn: parent
+                        font.pointSize: ScreenTools.smallFontPointSize
+                        text: root.ruleFocus?.label || ""
+                    }
+                }
+            }
+        }
+    }
+
     Repeater {
         model: root._areas
 
@@ -135,7 +227,9 @@ Item {
 
             Component.onCompleted: {
                 polygon = polygonComponent.createObject(root.mapControl, {
-                    draft: false, path: Qt.binding(() => root.coordinates(areaDelegate.modelData.vertices))
+                    draft: false,
+                    highlighted: Qt.binding(() => areaDelegate.modelData.id === root.ruleFocus?.areaId),
+                    path: Qt.binding(() => root.coordinates(areaDelegate.modelData.vertices))
                 })
                 root.mapControl.addMapItem(polygon)
             }

@@ -417,8 +417,13 @@ bool validActiveArea(const QJsonObject& area)
 {
     const QJsonValue advisory = area.value(QStringLiteral("advisory"));
     return validId(area.value(QStringLiteral("area_id")).toString()) &&
-           validText(area.value(QStringLiteral("name")).toString(), 80) &&
+           validAreaName(area.value(QStringLiteral("name")).toString()) &&
            (advisory.isUndefined() || validText(advisory.toString(), 100));
+}
+
+bool validAreaName(const QString& name)
+{
+    return validText(name, 80);
 }
 
 QString validateMission(const QJsonObject& mission)

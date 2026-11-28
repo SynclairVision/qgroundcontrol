@@ -142,6 +142,15 @@ admitted run continues with the original route. **Cancel run** requests Hold
 for that run. The existing flight controls also remain available. The panel
 reports completion after the final waypoint and confirmed Hold.
 
+Expand **Run history** in the same panel to see the latest eight rule decisions,
+newest first. A row shows the rule number from the saved revision, its waypoint
+or leg, the reason it matched or was skipped, and elapsed time in the run.
+Choose **Update history** for a fresh snapshot. A match means the rule was
+selected to run. Check the live status for the active step and the final outcome.
+The history covers the latest run on this DCLink boot and is cleared when DCLink
+restarts or a new run replaces it. Start, Cancel and routine status updates take
+priority over history reads.
+
 If status is lost, the strip shows that the run state is unknown. Refresh to
 rediscover the runtime and review current status. For a lost Start or Cancel
 reply, QGC reconciles a matching run report from the original service session,
@@ -181,6 +190,12 @@ requires a new operator confirmation.
     them skipped.
 11. Reorder or remove a waypoint used by the leg. Confirm QGC flags the
     rule and blocks Save until the reference is fixed.
+12. Create a waypoint rule with a wait and a leg rule at 50% conditioned on a
+    camera detection. Use **Show on map** on each card to check its location.
+    Run the route in SITL without camera detections. Open **Run history** and
+    verify the waypoint rule matched. Choose **Update history** after the
+    leg reaches 50% and verify the other rule was skipped with a camera reason.
+    Start a fresh run and cancel during the wait with the history expanded.
 
 ## Planning destination and ownership
 
@@ -317,7 +332,10 @@ restart requires fresh reads and an operator decision before a new mutation.
 
 ## Waypoint and leg rules
 
-In the DCLink Plan panel, expand **Rules** and choose **Add rule**. Select
+In the DCLink Plan panel, expand **Rules** and choose **Add rule**. Each card
+shows **When**, **Only if**, and **Do**, in the order DCLink evaluates them.
+Use **Show on map** to locate the waypoint, leg, or percentage and any required
+area on the route map. Use the card's **More** menu to reorder or remove it. Select
 **Reach waypoint** or choose **On a leg** and select two consecutive waypoints.
 On a leg, choose **Start of leg**, **Anywhere on the leg**, or **At a percentage**.
 A whole percentage marks progress along the route from the first waypoint to
@@ -340,8 +358,8 @@ Add **Show message**, **Wait at waypoint**, or a compatible command. The
 steps run in the displayed order, then the route continues. For example, at
 waypoint 2, show “Starting observation”, wait 10 seconds, then show
 “Observation complete”.
-Wait steps are available at waypoint arrivals. Use the arrow buttons to
-reorder steps or to choose the order of rules that share a trigger.
+Wait steps are available at waypoint arrivals. Use the arrow buttons to reorder
+steps. Rules that share a trigger use the order shown in the card list.
 
 Refresh the DCLink mission library to load the compatible command choices.
 **Face north** is available at waypoint and leg triggers. DCLink pauses at

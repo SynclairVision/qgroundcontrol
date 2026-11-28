@@ -24,4 +24,5 @@ bool validCommandId(const QString& id);
 QVariantList compatibleCommands(const QJsonObject& capabilities);
 bool validRuleNotification(const QJsonValue& value);
 bool validActiveArea(const QJsonObject& area);
+bool validAreaName(const QString& name);
 }  // namespace DCLinkMissionJson

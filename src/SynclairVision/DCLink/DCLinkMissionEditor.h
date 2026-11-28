@@ -58,6 +58,10 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QString recentRuleNotification READ recentRuleNotification NOTIFY changed)
     Q_PROPERTY(QStringList activeAreaLabels READ activeAreaLabels NOTIFY changed)
     Q_PROPERTY(bool canCancelRun READ canCancelRun NOTIFY changed)
+    Q_PROPERTY(bool runHistoryAvailable READ runHistoryAvailable NOTIFY changed)
+    Q_PROPERTY(bool canLoadRunHistory READ canLoadRunHistory NOTIFY changed)
+    Q_PROPERTY(QString runHistoryStatus READ runHistoryStatus NOTIFY changed)
+    Q_PROPERTY(QVariantList runHistory READ runHistory NOTIFY changed)
     Q_PROPERTY(int selectedWaypoint READ selectedWaypoint WRITE setSelectedWaypoint NOTIFY changed)
 
 public:
@@ -109,6 +113,10 @@ public:
     QString recentRuleNotification() const;
     QStringList activeAreaLabels() const;
     bool canCancelRun() const;
+    bool runHistoryAvailable() const;
+    bool canLoadRunHistory() const;
+    QString runHistoryStatus() const;
+    QVariantList runHistory() const;
 
     int selectedWaypoint() const { return _selectedWaypoint; }
 
@@ -138,6 +146,7 @@ public:
     Q_INVOKABLE void startMission(const QString& savedId, quint32 savedRevision, int vehicleId,
                                   const QString& session);
     Q_INVOKABLE void cancelRun(const QString& expectedRunId);
+    Q_INVOKABLE void loadRunHistory();
     Q_INVOKABLE void retryChange();
     Q_INVOKABLE void acknowledgeReview();
     Q_INVOKABLE QVariantMap previewPlan(const QString& path, double defaultRadius);
@@ -170,6 +179,7 @@ private:
     bool _runLostOnRestart() const;
     void _pollRunStatus();
     void _receiveRunStatus(const QVariantMap& data);
+    void _receiveRunHistory(const QVariantMap& result);
     void _executionFinished(const QString& action, const QString& code, const QVariantMap& data);
     void _setRun(const QVariantMap& run);
 
@@ -200,6 +210,12 @@ private:
     QElapsedTimer _runRequestAge;
     QElapsedTimer _ruleNotificationAge;
     QString _runStatusRequest;
+    QString _runHistoryRequest;
+    QString _runHistoryFor;
+    QVariantList _runHistory;
+    int _runHistoryOmitted = 0;
+    bool _runHistoryLoaded = false;
+    bool _runHistoryFailed = false;
     QVariantMap _executionStatus;
     QVariantMap _runEndpoint;
     QString _runServiceSession;

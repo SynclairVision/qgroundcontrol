@@ -13,9 +13,12 @@
 
 namespace {
 constexpr int RUN_STATUS_MAX_AGE_MS = 3500;
+constexpr int RUN_STATUS_PRIORITY_AGE_MS = 2500;
+constexpr int MAX_HISTORY_EVENTS = 8;
 const QString START = QStringLiteral("missions.start");
 const QString CANCEL = QStringLiteral("missions.cancel");
 const QString RUN_STATUS = QStringLiteral("missions.run_status");
+const QString RUN_HISTORY = QStringLiteral("missions.run_history");
 const QStringList ACTIVE_STATES = {QStringLiteral("queued"), QStringLiteral("starting"),
                                    QStringLiteral("running"), QStringLiteral("stopping")};
 const QStringList TERMINAL_STATES = {QStringLiteral("completed"), QStringLiteral("canceled"),
@@ -107,6 +110,91 @@ bool integral(const QJsonValue& field, double minimum, double maximum)
 {
     const double value = field.toDouble();
     return field.isDouble() && value >= minimum && value <= maximum && std::floor(value) == value;
+}
+
+QString historyReason(const QJsonObject& event, bool matched)
+{
+    using Editor = DCLinkMissionEditor;
+    const QString reason = event.value(QStringLiteral("reason")).toString();
+    const QString area = event.value(QStringLiteral("area_name")).toString();
+    const QJsonValue classId = event.value(QStringLiteral("class_id"));
+    if (matched) {
+        const QString detection = classId.isUndefined() ? Editor::tr("Camera detection matched")
+            : Editor::tr("Camera detected class %1").arg(classId.toInt());
+        if (reason == QStringLiteral("no_conditions")) {
+            return Editor::tr("No conditions");
+        }
+        if (reason == QStringLiteral("detection_matched")) {
+            return detection;
+        }
+        if (reason == QStringLiteral("area_matched") && !area.isEmpty()) {
+            return Editor::tr("Inside %1").arg(area);
+        }
+        if (reason == QStringLiteral("detection_and_area_matched") && !area.isEmpty()) {
+            return Editor::tr("%1 · inside %2").arg(detection, area);
+        }
+    } else {
+        if (reason == QStringLiteral("outside_area") && !area.isEmpty()) {
+            return Editor::tr("Outside %1").arg(area);
+        }
+        if (reason == QStringLiteral("no_detection")) {
+            return classId.isUndefined() ? Editor::tr("No recent camera detection")
+                : Editor::tr("No recent camera detection of class %1").arg(classId.toInt());
+        }
+        if (reason == QStringLiteral("class_not_detected") && !classId.isUndefined()) {
+            return Editor::tr("Camera saw other classes, but no class %1").arg(classId.toInt());
+        }
+        if (reason == QStringLiteral("progress_not_reached")) {
+            return Editor::tr("Leg ended before reaching this point");
+        }
+    }
+    return {};
+}
+
+QVariantMap historyEntry(const QJsonObject& event, int waypointCount)
+{
+    using Editor = DCLinkMissionEditor;
+    const QJsonValue waypoint = event.value(QStringLiteral("waypoint_number"));
+    const QJsonValue rule = event.value(QStringLiteral("rule_number"));
+    const QJsonValue elapsed = event.value(QStringLiteral("elapsed_s"));
+    const QJsonValue percent = event.value(QStringLiteral("percent"));
+    const QJsonValue classId = event.value(QStringLiteral("class_id"));
+    const QJsonValue area = event.value(QStringLiteral("area_name"));
+    const QString trigger = event.value(QStringLiteral("trigger")).toString();
+    const QString outcome = event.value(QStringLiteral("outcome")).toString();
+    const bool arrival = trigger == QStringLiteral("waypoint_reached");
+    const bool legStart = trigger == QStringLiteral("leg_started");
+    const bool legProgress = trigger == QStringLiteral("leg_progress");
+    const bool matched = outcome == QStringLiteral("matched");
+    if ((!arrival && !legStart && !legProgress) || (!matched && outcome != QStringLiteral("skipped")) ||
+        !integral(waypoint, 1, waypointCount - (arrival ? 0 : 1)) ||
+        !integral(rule, 1, DCLinkMissionJson::MAX_RULES) || !integral(elapsed, 0, 4294967295.0) ||
+        (!percent.isUndefined() && (!legProgress || !integral(percent, 0, 100))) ||
+        (!classId.isUndefined() && !integral(classId, 0, 32767)) ||
+        (!area.isUndefined() && !DCLinkMissionJson::validAreaName(area.toString()))) {
+        return {};
+    }
+    const QString reason = historyReason(event, matched);
+    if (reason.isEmpty()) {
+        return {};
+    }
+    const int from = waypoint.toInt();
+    QString location;
+    if (arrival) {
+        location = Editor::tr("Waypoint %1").arg(from);
+    } else if (legStart) {
+        location = Editor::tr("Start of leg %1 → %2").arg(from).arg(from + 1);
+    } else if (percent.isUndefined()) {
+        location = Editor::tr("Anywhere on leg %1 → %2").arg(from).arg(from + 1);
+    } else {
+        location = Editor::tr("%1% of leg %2 → %3").arg(percent.toInt()).arg(from).arg(from + 1);
+    }
+    const quint64 seconds = elapsed.toVariant().toULongLong();
+    const QString time = QStringLiteral("+%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    return {{QStringLiteral("title"), (matched ? Editor::tr("Rule %1 matched") : Editor::tr("Rule %1 skipped"))
+                 .arg(rule.toInt())},
+            {QStringLiteral("location"), location}, {QStringLiteral("reason"), reason},
+            {QStringLiteral("time"), time}};
 }
 
 bool launchable(const QVariantMap& record)
@@ -356,6 +444,53 @@ bool DCLinkMissionEditor::canCancelRun() const
            ACTIVE_STATES.contains(state) && state != QStringLiteral("stopping");
 }
 
+bool DCLinkMissionEditor::runHistoryAvailable() const
+{
+    return _client->available() && !_run.isEmpty() && _runEndpoint == _endpoint() &&
+           _runServiceSession == _client->serviceSession() &&
+           _client->capabilities().value(QStringLiteral("operations")).toStringList().contains(RUN_HISTORY);
+}
+
+bool DCLinkMissionEditor::canLoadRunHistory() const
+{
+    return runHistoryAvailable() && !runId().isEmpty() && !busy() && _runHistoryRequest.isEmpty();
+}
+
+QString DCLinkMissionEditor::runHistoryStatus() const
+{
+    if (!_runHistoryRequest.isEmpty()) {
+        return tr("Loading run history…");
+    }
+    if (runId().isEmpty()) {
+        return tr("Refresh mission status to update the history.");
+    }
+    if (_runHistoryFailed) {
+        return tr("Could not update the history. Try again.");
+    }
+    if (!_runHistoryLoaded) {
+        return {};
+    }
+    if (_runHistory.isEmpty()) {
+        return tr("No rule decisions yet.");
+    }
+    return _runHistoryOmitted ? tr("%n earlier rule decision(s) omitted.", nullptr, _runHistoryOmitted) : QString();
+}
+
+QVariantList DCLinkMissionEditor::runHistory() const
+{
+    return runHistoryAvailable() ? _runHistory : QVariantList{};
+}
+
+void DCLinkMissionEditor::loadRunHistory()
+{
+    if (canLoadRunHistory()) {
+        _runHistoryFor = runId();
+        _runHistoryRequest = _client->request(RUN_HISTORY, {{QStringLiteral("run_id"), _runHistoryFor}});
+        _runHistoryFailed = _runHistoryRequest.isEmpty();
+        emit changed();
+    }
+}
+
 void DCLinkMissionEditor::startMission(const QString& savedId, quint32 savedRevision, int vehicleId,
                                        const QString& session)
 {
@@ -383,6 +518,10 @@ void DCLinkMissionEditor::cancelRun(const QString& expectedRunId)
 
 void DCLinkMissionEditor::_pollRunStatus()
 {
+    if (!_runHistoryRequest.isEmpty() && _runReportAge.isValid() &&
+        _runReportAge.elapsed() >= RUN_STATUS_PRIORITY_AGE_MS) {
+        _client->cancelRequest();
+    }
     if (_runReportAge.isValid() && _runReportAge.elapsed() >= RUN_STATUS_MAX_AGE_MS) {
         _runReportAge.invalidate();
         emit changed();
@@ -391,6 +530,47 @@ void DCLinkMissionEditor::_pollRunStatus()
         _runRequestAge.start();
         _runStatusRequest = _client->request(RUN_STATUS, {});
     }
+}
+
+void DCLinkMissionEditor::_receiveRunHistory(const QVariantMap& result)
+{
+    _runHistoryRequest.clear();
+    if (!runHistoryAvailable() || _runHistoryFor != _run.value(QStringLiteral("run_id")).toString()) {
+        emit changed();
+        return;
+    }
+    const QJsonObject data = QJsonObject::fromVariantMap(result.value(QStringLiteral("data")).toMap());
+    const QJsonValue eventsValue = data.value(QStringLiteral("events"));
+    const QJsonArray events = eventsValue.toArray();
+    const QJsonValue omitted = data.value(QStringLiteral("omitted"));
+    bool valid = result.value(QStringLiteral("result")) == QStringLiteral("ok") &&
+                 data.value(QStringLiteral("run_id")) == _runHistoryFor && eventsValue.isArray() &&
+                 events.size() <= MAX_HISTORY_EVENTS &&
+                 integral(omitted, 0, DCLinkMissionJson::MAX_RULES - events.size());
+    QVariantList history;
+    QSet<int> ruleNumbers;
+    double lastElapsed = -1;
+    const int waypointCount = _run.value(QStringLiteral("waypoint_count")).toInt();
+    for (const QJsonValue& value : events) {
+        if (!valid) {
+            break;
+        }
+        const QJsonObject event = value.toObject();
+        const QVariantMap entry = historyEntry(event, waypointCount);
+        const int ruleNumber = event.value(QStringLiteral("rule_number")).toInt();
+        const double elapsed = event.value(QStringLiteral("elapsed_s")).toDouble();
+        valid = !entry.isEmpty() && !ruleNumbers.contains(ruleNumber) && elapsed >= lastElapsed;
+        ruleNumbers.insert(ruleNumber);
+        lastElapsed = elapsed;
+        history.prepend(entry);
+    }
+    if (valid) {
+        _runHistory = history;
+        _runHistoryOmitted = omitted.toInt();
+        _runHistoryLoaded = true;
+    }
+    _runHistoryFailed = !valid;
+    emit changed();
 }
 
 void DCLinkMissionEditor::_receiveRunStatus(const QVariantMap& data)
@@ -462,6 +642,14 @@ void DCLinkMissionEditor::_executionFinished(const QString& action, const QStrin
 
 void DCLinkMissionEditor::_setRun(const QVariantMap& run)
 {
+    if (run.value(QStringLiteral("run_id")) != _run.value(QStringLiteral("run_id")) ||
+        _runEndpoint != _endpoint() || _runServiceSession != _client->serviceSession()) {
+        _runHistoryFor.clear();
+        _runHistory.clear();
+        _runHistoryOmitted = 0;
+        _runHistoryLoaded = false;
+        _runHistoryFailed = false;
+    }
     const auto notification = run.value(QStringLiteral("last_notification"));
     if (notification.isNull()) {
         _ruleNotificationAge.invalidate();

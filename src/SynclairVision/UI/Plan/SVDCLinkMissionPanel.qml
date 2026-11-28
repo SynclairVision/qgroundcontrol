@@ -21,6 +21,7 @@ Rectangle {
     readonly property bool drawingArea: missionAreas.drawing
     readonly property string editingAreaId: missionAreas.editingId
     readonly property var areaOutline: missionAreas.outline
+    readonly property var ruleMapFocus: missionRules.mapFocus
     readonly property var editor: SVBackend.missionEditor
     required property var editorMap
 
@@ -45,9 +46,6 @@ Rectangle {
     }
 
     function fitRoute() {
-        if (!visible || !editorMap.mapReady) {
-            return
-        }
         const points = Array.from(editor.waypoints)
         if (!editor.readOnly) {
             for (const area of editor.areas) {
@@ -55,31 +53,50 @@ Rectangle {
                     points.push(vertex)
             }
         }
-        if (points.length === 0 || !points.every(point => point && Number.isFinite(point.latitude_deg)
+        fitPoints(points)
+    }
+
+    function fitRule() {
+        fitPoints(ruleMapFocus.points.concat(Array.from(ruleMapFocus.vertices)))
+    }
+
+    function clearRuleFocus() {
+        missionRules.clearMapFocus()
+    }
+
+    function fitPoints(points) {
+        if (!visible || !editorMap.mapReady || points.length === 0
+            || !points.every(point => point && Number.isFinite(point.latitude_deg)
             && Math.abs(point.latitude_deg) <= 90 && Number.isFinite(point.longitude_deg)
             && Math.abs(point.longitude_deg) <= 180)) {
             return
         }
-        const first = points[0]
-        let minLat = first.latitude_deg
+        const originLon = points[0].longitude_deg
+        let minLat = points[0].latitude_deg
         let maxLat = minLat
-        let minLon = first.longitude_deg
-        let maxLon = minLon
+        let minLon = originLon
+        let maxLon = originLon
         for (const point of points) {
+            const lon = originLon + ((point.longitude_deg - originLon + 540) % 360 - 180)
             minLat = Math.min(minLat, point.latitude_deg)
             maxLat = Math.max(maxLat, point.latitude_deg)
-            minLon = Math.min(minLon, point.longitude_deg)
-            maxLon = Math.max(maxLon, point.longitude_deg)
+            minLon = Math.min(minLon, lon)
+            maxLon = Math.max(maxLon, lon)
         }
         const latMargin = Math.max((maxLat - minLat) * 0.1, 0.0005)
         const lonMargin = Math.max((maxLon - minLon) * 0.1, 0.0005)
+        const coversWorld = maxLon - minLon + 2 * lonMargin >= 360
         const topLeft = QtPositioning.coordinate(Math.min(90, maxLat + latMargin),
-                                                 Math.max(-180, minLon - lonMargin))
+            coversWorld ? -180 : ((minLon - lonMargin + 540) % 360 - 180))
         const bottomRight = QtPositioning.coordinate(Math.max(-90, minLat - latMargin),
-                                                     Math.min(180, maxLon + lonMargin))
+            coversWorld ? 180 : ((maxLon + lonMargin + 540) % 360 - 180))
         const bounds = QtPositioning.rectangle(topLeft, bottomRight)
-        editorMap.setVisibleRegion(bounds)
         const viewport = editorMap.centerViewport
+        if (viewport.width <= 0 || viewport.height <= 0)
+            return
+        editorMap.setVisibleRegion(bounds)
+        const insetScale = Math.min(viewport.width / editorMap.width, viewport.height / editorMap.height)
+        editorMap.zoomLevel += Math.log2(Math.min(1, insetScale))
         editorMap.alignCoordinateToPoint(bounds.center,
             Qt.point(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2))
     }
@@ -113,6 +130,8 @@ Rectangle {
 
     color: palette.window
     radius: ScreenTools.defaultBorderRadius
+
+    onAddingWaypointsChanged: if (addingWaypoints) clearRuleFocus()
 
     onVisibleChanged: {
         addingWaypoints = false;
@@ -383,9 +402,17 @@ Rectangle {
             }
 
             SVDCLinkMissionRules {
+                id: missionRules
+
                 Layout.fillWidth: true
                 visible: root.editor.hasDraft && !root.editor.readOnly
                 editor: root.editor
+                editingArea: missionAreas.editing
+
+                onMapFocusRequested: {
+                    root.addingWaypoints = false
+                    root.fitRule()
+                }
             }
 
             RowLayout {
