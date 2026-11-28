@@ -806,24 +806,36 @@ void DCLinkMissionEditor::retryChange()
 void DCLinkMissionEditor::acknowledgeReview()
 {
     if (canAcknowledgeReview()) {
-        _client->acknowledgeOutcome();
-        _pendingMutation.clear();
-        _persist();
+        if (executionReviewRequired() && _runLostOnRestart()) {
+            _setRun({});
+        }
+        if (reviewRequired()) {
+            _client->acknowledgeOutcome();
+            _pendingMutation.clear();
+            _persist();
+        }
         emit changed();
     }
 }
 
 bool DCLinkMissionEditor::canAcknowledgeReview() const
 {
-    return !busy() && fresh() && reviewRequired() &&
-           (executionReviewRequired() ? _executionStatusFresh() : _reviewedCatalog) &&
+    if (busy() || !fresh()) {
+        return false;
+    }
+    if (!reviewRequired()) {
+        return _runLostOnRestart();
+    }
+    return (executionReviewRequired() ? _executionStatusFresh() : _reviewedCatalog) &&
            _pendingMutation.value(QStringLiteral("endpoint")).toMap() == _endpoint();
 }
 
 QString DCLinkMissionEditor::reviewDescription() const
 {
     if (!reviewRequired()) {
-        return {};
+        return _runLostOnRestart()
+            ? tr("DCLink restarted and reports no active mission. Check the aircraft before continuing.")
+            : QString();
     }
     if (executionReviewRequired()) {
         return tr("Mission command outcome unknown at %1. Check the aircraft and current run before continuing.")

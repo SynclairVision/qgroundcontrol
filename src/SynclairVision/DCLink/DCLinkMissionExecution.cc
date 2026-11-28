@@ -184,7 +184,7 @@ QVariantList DCLinkMissionEditor::launchEntries() const
 bool DCLinkMissionEditor::executionReviewRequired() const
 {
     const QString action = _pendingMutation.value(QStringLiteral("action")).toString();
-    return action == START || action == CANCEL;
+    return action == START || action == CANCEL || (_pendingMutation.isEmpty() && _runLostOnRestart());
 }
 
 bool DCLinkMissionEditor::_executionStatusFresh() const
@@ -200,6 +200,14 @@ bool DCLinkMissionEditor::_runFresh() const
            _runServiceSession == _client->serviceSession();
 }
 
+bool DCLinkMissionEditor::_runLostOnRestart() const
+{
+    // A fresh report with a run would already have replaced this one in _receiveRunStatus.
+    return _executionStatusFresh() && _runEndpoint == _executionEndpoint &&
+           _runServiceSession != _executionServiceSession &&
+           ACTIVE_STATES.contains(_run.value(QStringLiteral("state")).toString());
+}
+
 int DCLinkMissionEditor::executionVehicleId() const
 {
     return _executionStatusFresh() ? _executionStatus.value(QStringLiteral("vehicle_system_id")).toInt() : 0;
@@ -207,8 +215,11 @@ int DCLinkMissionEditor::executionVehicleId() const
 
 QString DCLinkMissionEditor::startReason() const
 {
-    if (reviewRequired() || !_storageError.isEmpty()) {
-        return reviewRequired() ? tr("Review the previous request first.") : _storageError;
+    if (reviewRequired() || executionReviewRequired()) {
+        return tr("Review the mission status first.");
+    }
+    if (!_storageError.isEmpty()) {
+        return _storageError;
     }
     if (busy()) {
         return tr("Waiting for DCLink…");
@@ -329,6 +340,9 @@ QStringList DCLinkMissionEditor::activeAreaLabels() const
 QString DCLinkMissionEditor::flightRunText() const
 {
     if (executionReviewRequired()) {
+        if (_pendingMutation.isEmpty()) {
+            return tr("Review mission status after DCLink restart");
+        }
         return busy() ? tr("Sending mission request…") : tr("Mission command outcome unknown");
     }
     return ACTIVE_STATES.contains(_run.value(QStringLiteral("state")).toString()) ? runText() : QString();

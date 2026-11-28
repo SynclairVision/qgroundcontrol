@@ -363,11 +363,54 @@ Rules with a camera condition or along-leg timing require a DCLink build
 that supports those features. Existing waypoint and leg-start rules continue
 to work on mission-format 2 builds.
 
-In PX4 SITL, add **Face north** followed by **Show message** at a waypoint
-and at 50% of a leg. Start from Fly View with the aircraft facing away from
-north. Verify that the route pauses and the command countdown appears, then
-the next step and route resume after the turn. On a second run, cancel during
-the turn and verify that Hold is confirmed and the remaining steps are skipped.
+### PX4 SITL verification
+
+From the Copilot checkout on `dev-0.8-qgc-missions`, run the interactive
+launcher with PX4 v1.18.0 SITL and an executable SynclairQGC build. It isolates
+all three processes on loopback and creates a fresh QGC profile and mission
+library. It prints the artifacts directory used in the steps below.
+[Copilot SITL setup](https://github.com/SynclairVision/Copilot/blob/dev-0.8-qgc-missions/docs/planner.md#px4-sitl-mission-validation)
+
+```bash
+bash src/tools/sitl/run_qgc_mission.sh /path/to/px4-sitl /path/to/SynclairQGC
+```
+
+1. Wait for the aircraft on the launcher-configured UDP link. In Fly View,
+   enable the Synclair overlay and add a profile in **Settings → Network**.
+   Set host to `127.0.0.1`, **MAVLink router UDP port** to `14570`, and the
+   local **Listen port** to `14571`. Save the profile and choose **Connect**.
+   Keep **Use TCP for Video and DigiView Control** clear.
+2. In **Plan → DCLink mission**, refresh, create a route with two well-spaced
+   waypoints, and set positive above-HOME altitudes and small acceptance radii
+   for SITL, such as 8 m altitude and a 4 m radius. Add **Face north → Show
+   message** at waypoint 1 and at 50% of the
+   leg, then **Save to DCLink**. Refresh and verify the saved revision. With
+   the simulator airborne in Hold, open **Fly View → DCLink Mission**, choose
+   that revision, select **Start mission…**, and **Confirm Start**. Start facing
+   away from north. The countdown should appear at each trigger and the
+   remaining step and route should resume. Use distinct messages to identify
+   each trigger. Repeat with **Cancel run** during a turn and verify Hold from
+   PX4 telemetry and that the following message is absent.
+3. Use a separate mission with a 60-second step to **Wait at waypoint**. Set
+   `run` in a terminal to the printed artifacts directory. During the wait,
+   run `touch "$run/mission-link-down"`. After a few seconds, expect **Mission
+   status unknown · refresh DCLink** and unavailable Cancel. Run
+   `rm "$run/mission-link-down"` and choose **Refresh** to recover the original
+   run's status. The countdown should continue from where the aircraft is.
+4. During another wait, run `touch "$run/restart-qgc"` and confirm the exit
+   prompt if it appears. Re-enable the overlay if necessary. Check that QGC
+   recovers the library and reports the existing run or its final status. PX4
+   can enter its configured failsafe while QGC's joystick and heartbeat are
+   absent. On a separate run, use `touch "$run/restart-dclink"`. Verify PX4
+   enters Hold on graceful shutdown, then choose **Refresh**. Check the
+   aircraft and choose **I checked the aircraft and run status**. Verify the
+   saved revision is still available and a new run requires **Confirm Start**.
+5. With QGC's seeded virtual joystick active and PX4 configured to accept it,
+   start another run. During the wait or turn, close the popup and briefly
+   move the lateral stick away from center, then release. PX4 v1.18 uses stick
+   movement speed for override. Check `wire.log` for `QGC_STICK` followed by
+   the switch from Offboard to Position. Reopen **DCLink Mission** to verify
+   the stopped status. [PX4 joystick configuration](https://docs.px4.io/v1.18/en/config/joystick)
 
 ## Behavior areas
 

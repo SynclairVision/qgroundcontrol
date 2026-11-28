@@ -167,6 +167,7 @@ private:
     void _applyMutation(const QVariantMap& data);
     bool _executionStatusFresh() const;
     bool _runFresh() const;
+    bool _runLostOnRestart() const;
     void _pollRunStatus();
     void _receiveRunStatus(const QVariantMap& data);
     void _executionFinished(const QString& action, const QString& code, const QVariantMap& data);
