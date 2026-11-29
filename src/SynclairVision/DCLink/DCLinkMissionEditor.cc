@@ -76,6 +76,7 @@ DCLinkMissionEditor::DCLinkMissionEditor(DCLinkMissionClient* client, DigiviewMa
             _verifiedSession != _client->serviceSession()) {
             _verifiedSession.clear();
             _invalidateCatalog();
+            _clearRuleResources();
         }
         emit changed();
     });
@@ -263,6 +264,13 @@ QString DCLinkMissionEditor::saveReason() const
                 rule.value(QStringLiteral("trigger")).toObject().value(QStringLiteral("type")) ==
                     QStringLiteral("leg_progress")) {
                 return tr("Update DCLink to save detection conditions or rules that run along a leg.");
+            }
+        }
+    }
+    if (!detectionCatalogAvailable()) {
+        for (const QJsonValue& value : rules) {
+            if (value.toObject().value(QStringLiteral("condition")).toObject().contains(QStringLiteral("model"))) {
+                return tr("Update DCLink to save named camera classes.");
             }
         }
     }
@@ -549,7 +557,8 @@ bool DCLinkMissionEditor::_send(const QString& action, const QVariantMap& payloa
         return false;
     }
     _requestId = requestId.isEmpty() ? newId() : requestId;
-    _requestedMissionId = payload.value(QStringLiteral("mission_id")).toString();
+    _requestedRecordId = payload.value(QStringLiteral("mission_id"), payload.value(QStringLiteral("behavior_id")))
+                             .toString();
     _purpose = purpose;
     _error.clear();
     const QString sent = _client->request(action, payload, _requestId);
@@ -567,6 +576,7 @@ void DCLinkMissionEditor::refresh()
     if (!busy()) {
         _verifiedSession.clear();
         _invalidateCatalog();
+        _clearRuleResources();
         _listRetries = 0;
         _send(QStringLiteral("missions.capabilities"), {}, QStringLiteral("discover"));
     }
@@ -604,9 +614,15 @@ void DCLinkMissionEditor::_mutate(const QString& action, const QVariantMap& payl
         {QStringLiteral("request_id"), id},        {QStringLiteral("draft_id"), _draftId},
         {QStringLiteral("endpoint"), _endpoint()}, {QStringLiteral("session"), _client->serviceSession()},
         {QStringLiteral("process"), _processId}};
-    const QString purpose = executionReviewRequired() ? QStringLiteral("execution") : QStringLiteral("mutation");
-    if (purpose == QStringLiteral("execution")) {
+    const bool behavior = _isBehaviorMutation(action);
+    QString purpose = QStringLiteral("mutation");
+    if (executionReviewRequired()) {
+        purpose = QStringLiteral("execution");
         _pendingMutation.remove(QStringLiteral("draft_id"));
+    } else if (behavior) {
+        purpose = QStringLiteral("behavior_mutation");
+        _pendingMutation.remove(QStringLiteral("draft_id"));
+        _reviewedBehaviorCatalog = false;
     } else {
         _invalidateCatalog();
     }
@@ -797,8 +813,10 @@ bool DCLinkMissionEditor::canRetry() const
 void DCLinkMissionEditor::retryChange()
 {
     if (canRetry()) {
-        _send(_pendingMutation.value(QStringLiteral("action")).toString(),
-              _pendingMutation.value(QStringLiteral("payload")).toMap(), QStringLiteral("mutation"),
+        const QString action = _pendingMutation.value(QStringLiteral("action")).toString();
+        const QString purpose = _isBehaviorMutation(action) ? QStringLiteral("behavior_mutation")
+                                                           : QStringLiteral("mutation");
+        _send(action, _pendingMutation.value(QStringLiteral("payload")).toMap(), purpose,
               _pendingMutation.value(QStringLiteral("request_id")).toString());
     }
 }
@@ -826,7 +844,9 @@ bool DCLinkMissionEditor::canAcknowledgeReview() const
     if (!reviewRequired()) {
         return _runLostOnRestart();
     }
-    return (executionReviewRequired() ? _executionStatusFresh() : _reviewedCatalog) &&
+    const bool behavior = _isBehaviorMutation(_pendingMutation.value(QStringLiteral("action")).toString());
+    const bool reviewed = behavior ? _reviewedBehaviorCatalog : _reviewedCatalog;
+    return (executionReviewRequired() ? _executionStatusFresh() : reviewed) &&
            _pendingMutation.value(QStringLiteral("endpoint")).toMap() == _endpoint();
 }
 
@@ -840,6 +860,23 @@ QString DCLinkMissionEditor::reviewDescription() const
     if (executionReviewRequired()) {
         return tr("Mission command outcome unknown at %1. Check the aircraft and current run before continuing.")
             .arg(endpointText(_pendingMutation.value(QStringLiteral("endpoint")).toMap()));
+    }
+    if (_isBehaviorMutation(_pendingMutation.value(QStringLiteral("action")).toString())) {
+        if (!_reviewedBehaviorCatalog) {
+            return tr("Unconfirmed behavior change. Refresh the library to check whether it was saved.");
+        }
+        const QString action = _pendingMutation.value(QStringLiteral("action")).toString();
+        const QVariantMap payload = _pendingMutation.value(QStringLiteral("payload")).toMap();
+        const bool creating = action == QStringLiteral("missions.create_behavior");
+        const bool exists = std::ranges::any_of(_behaviors, [&](const QVariant& item) {
+            const QVariantMap behavior = item.toMap();
+            return creating
+                ? behavior.value(QStringLiteral("name")).toString().compare(
+                      payload.value(QStringLiteral("name")).toString(), Qt::CaseInsensitive) == 0
+                : behavior.value(QStringLiteral("behavior_id")) == payload.value(QStringLiteral("behavior_id"));
+        });
+        return exists ? tr("The behavior is in the refreshed library. Review the previous change before continuing.")
+                      : tr("The behavior is absent from the refreshed library. Review the change before continuing.");
     }
     return tr("Unconfirmed change at %1. Refresh that library and inspect its saved missions before continuing.")
         .arg(endpointText(_pendingMutation.value(QStringLiteral("endpoint")).toMap()));
@@ -940,13 +977,21 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
         return;
     }
     const QString purpose = _purpose;
-    const QString requestedMission = _requestedMissionId;
+    const QString requestedRecord = _requestedRecordId;
     _purpose.clear();
     _requestId.clear();
     const QString code = result.value(QStringLiteral("result")).toString();
     const QVariantMap data = result.value(QStringLiteral("data")).toMap();
     if (purpose == QStringLiteral("execution")) {
         _executionFinished(action, code, data);
+        return;
+    }
+    if (purpose == QStringLiteral("rule_resource")) {
+        _finishRuleResource(action, code, data, requestedRecord);
+        return;
+    }
+    if (purpose == QStringLiteral("behavior_mutation")) {
+        _finishBehaviorMutation(action, code, data);
         return;
     }
     if (code != QStringLiteral("ok")) {
@@ -975,7 +1020,7 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
     }
     if ((purpose == QStringLiteral("load") || purpose == QStringLiteral("reload") ||
          purpose == QStringLiteral("check_save")) &&
-        (!validMetadata(data) || data.value(QStringLiteral("mission_id")).toString() != requestedMission ||
+        (!validMetadata(data) || data.value(QStringLiteral("mission_id")).toString() != requestedRecord ||
          !QJsonObject::fromVariantMap(data).value(QStringLiteral("mission")).isObject())) {
         _error = tr("The returned mission does not match this request. The current draft is preserved.");
         emit changed();
@@ -1020,6 +1065,9 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
             _catalogEndpoint = _endpoint();
             _reviewedCatalog = true;
             emit catalogChanged();
+            if (_isBehaviorMutation(_pendingMutation.value(QStringLiteral("action")).toString())) {
+                loadBehaviors();
+            }
         }
     } else if (purpose == QStringLiteral("load") || purpose == QStringLiteral("reload")) {
         _loadRecord(data);

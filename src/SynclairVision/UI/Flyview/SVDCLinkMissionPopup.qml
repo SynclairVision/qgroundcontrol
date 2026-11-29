@@ -26,6 +26,11 @@ Popup {
             && entry.revision === _selection.revision)
     }
     readonly property string _startReason: {
+        if (_selectedIndex >= 0) {
+            const reason = _editor.missionDetectionReason(_entries[_selectedIndex], _editor.activeDetectionModel)
+            if (reason.length > 0)
+                return reason
+        }
         if (_editor.startReason.length > 0)
             return _editor.startReason
         if (_selectedIndex < 0)

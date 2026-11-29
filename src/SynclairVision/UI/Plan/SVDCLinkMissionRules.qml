@@ -40,8 +40,11 @@ ColumnLayout {
         const location = area ? qsTr("Inside %1").arg(area.name) : (rule.area_id ? qsTr("Area removed") : "")
         if (!rule.condition)
             return location || qsTr("No conditions")
-        const detection = rule.condition.class_id !== undefined
-            ? qsTr("Camera sees class ID %1").arg(rule.condition.class_id) : qsTr("Camera sees an object")
+        let detection = qsTr("Camera sees an object")
+        if (rule.condition.class_label)
+            detection = qsTr("Camera sees %1").arg(rule.condition.class_label)
+        else if (rule.condition.class_id !== undefined)
+            detection = qsTr("Camera sees class ID %1").arg(rule.condition.class_id)
         return location ? qsTr("%1 and %2").arg(detection).arg(location) : detection
     }
 
@@ -323,6 +326,32 @@ ColumnLayout {
                     : SVDCLinkMissionRules.LegTiming.Anywhere) : SVDCLinkMissionRules.LegTiming.Start
             readonly property bool usePercentage: !arrival && legTiming === SVDCLinkMissionRules.LegTiming.Percentage
             property bool needsDetection: !!savedRule?.condition
+            property var namedClass: savedRule?.condition?.model ? savedRule.condition : null
+            property bool useClassId: savedRule?.condition?.class_id !== undefined && !savedRule.condition.model
+            readonly property var detectionChoices: {
+                const catalog = root.editor.detectionCatalog
+                const choices = [{ kind: "any", label: qsTr("Any class") }]
+                for (const item of catalog.classes || []) {
+                    choices.push({ kind: "named", label: item.label, class_id: item.class_id,
+                                   model: catalog.model, class_label: item.label })
+                }
+                if (namedClass && !choices.some(choice => isSelectedClass(choice))) {
+                    choices.push({ kind: "named", label: qsTr("%1 · saved").arg(namedClass.class_label),
+                                   class_id: namedClass.class_id, model: namedClass.model,
+                                   class_label: namedClass.class_label })
+                }
+                choices.push({ kind: "id", label: qsTr("Enter class ID…") })
+                return choices
+            }
+            property bool behaviorsExpanded: false
+            property string behaviorId: ""
+            property string copyBehaviorId: ""
+            property string copyActions: ""
+            property bool copyAtWaypoint: false
+            property bool confirmRemoveBehavior: false
+            readonly property var availableBehaviors: root.editor.behaviors
+            readonly property int behaviorIndex: availableBehaviors.findIndex(item => item.behavior_id === behaviorId)
+            readonly property var selectedBehavior: behaviorIndex < 0 ? null : availableBehaviors[behaviorIndex]
             property string areaId: savedRule?.area_id || ""
             readonly property var areaChoices: [{ id: "", name: qsTr("No area restriction") }]
                 .concat(Array.from(root._areas))
@@ -348,6 +377,37 @@ ColumnLayout {
                 steps.append({ actionType: "notify", message: "", seconds: "5", commandId: "" })
             }
 
+            function isSelectedClass(choice) {
+                if (choice.kind === "named") {
+                    return namedClass && choice.class_id === namedClass.class_id && choice.model === namedClass.model
+                        && choice.class_label === namedClass.class_label
+                }
+                return !namedClass && (choice.kind === "id" ? useClassId : !useClassId)
+            }
+
+            function replaceSteps(actions) {
+                steps.clear()
+                for (const action of actions) {
+                    steps.append({ actionType: action.type, message: action.text || "",
+                                   seconds: String(action.duration_s || 5), commandId: action.command_id || "" })
+                }
+            }
+
+            function stepActions() {
+                const actions = []
+                for (let i = 0; i < steps.count; ++i) {
+                    const step = steps.get(i)
+                    if (step.actionType === "wait") {
+                        actions.push({ type: "wait", duration_s: Number(step.seconds) })
+                    } else if (step.actionType === "command") {
+                        actions.push({ type: "command", command_id: step.commandId })
+                    } else {
+                        actions.push({ type: "notify", text: step.message })
+                    }
+                }
+                return actions
+            }
+
             function actionChoices(allowWait) {
                 const options = [{ kind: "notify", label: qsTr("Show message"), commandId: "" }]
                 if (allowWait)
@@ -359,15 +419,30 @@ ColumnLayout {
 
             ListModel { id: steps }
 
+            Connections {
+                target: root.editor
+
+                function onBehaviorLoaded(id, actions) {
+                    if (dialog.copyBehaviorId === id && dialog.entry === root.editor.currentEntry) {
+                        dialog.copyBehaviorId = ""
+                        if (dialog.behaviorId !== id || dialog.copyAtWaypoint !== dialog.arrival
+                                || dialog.copyActions !== JSON.stringify(dialog.stepActions())) {
+                            dialog.error = qsTr("The rule changed while loading. Copy the behavior again.")
+                        } else {
+                            dialog.replaceSteps(actions)
+                        }
+                    }
+                }
+            }
+
             Component.onCompleted: {
-                if (!savedRule) {
+                if (savedRule) {
+                    replaceSteps(savedRule.actions)
+                } else {
                     appendStep()
-                    return
                 }
-                for (const action of savedRule.actions) {
-                    steps.append({ actionType: action.type, message: action.text || "",
-                                   seconds: String(action.duration_s || 5), commandId: action.command_id || "" })
-                }
+                if (needsDetection)
+                    root.editor.loadDetectionCatalog()
             }
 
             onAccepted: {
@@ -380,8 +455,8 @@ ColumnLayout {
                     preventClose = true
                     return
                 }
-                if (needsDetection && classIdField.text.length > 0 && !classIdField.acceptableInput) {
-                    error = qsTr("Enter a camera class ID from 0 to 32767 or leave it blank for any class.")
+                if (needsDetection && useClassId && !classIdField.acceptableInput) {
+                    error = qsTr("Enter a camera class ID from 0 to 32767.")
                     preventClose = true
                     return
                 }
@@ -395,21 +470,15 @@ ColumnLayout {
                 const condition = {}
                 if (needsDetection) {
                     condition.type = "detection_present"
-                    if (classIdField.text.length > 0)
+                    if (namedClass) {
+                        condition.class_id = namedClass.class_id
+                        condition.model = namedClass.model
+                        condition.class_label = namedClass.class_label
+                    } else if (useClassId) {
                         condition.class_id = Number(classIdField.text)
-                }
-                const actions = []
-                for (let i = 0; i < steps.count; ++i) {
-                    const step = steps.get(i)
-                    if (step.actionType === "wait") {
-                        actions.push({ type: "wait", duration_s: Number(step.seconds) })
-                    } else if (step.actionType === "command") {
-                        actions.push({ type: "command", command_id: step.commandId })
-                    } else {
-                        actions.push({ type: "notify", text: step.message })
                     }
                 }
-                error = root.editor.applyRule(savedRule ? savedRule.id : "", trigger, actions, condition, areaId)
+                error = root.editor.applyRule(savedRule ? savedRule.id : "", trigger, stepActions(), condition, areaId)
                 preventClose = error.length > 0
             }
 
@@ -487,24 +556,60 @@ ColumnLayout {
                     Accessible.name: qsTr("Condition")
                     model: [qsTr("Always"), qsTr("Camera sees an object")]
                     currentIndex: dialog.needsDetection ? 1 : 0
-                    onActivated: index => dialog.needsDetection = index === 1
+                    onActivated: index => {
+                        dialog.needsDetection = index === 1
+                        if (dialog.needsDetection)
+                            root.editor.loadDetectionCatalog()
+                    }
+                }
+
+                QGCComboBox {
+                    Layout.fillWidth: true
+                    visible: dialog.needsDetection
+                    Accessible.name: qsTr("Camera class")
+                    model: dialog.detectionChoices
+                    textRole: "label"
+                    plainText: true
+                    currentIndex: dialog.detectionChoices.findIndex(choice => dialog.isSelectedClass(choice))
+                    onActivated: index => {
+                        const choice = dialog.detectionChoices[index]
+                        dialog.namedClass = choice.kind === "named" ? choice : null
+                        dialog.useClassId = choice.kind === "id"
+                    }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: dialog.needsDetection
+                    visible: dialog.needsDetection && dialog.useClassId
 
-                    QGCLabel { text: qsTr("Camera class ID (optional)") }
+                    QGCLabel { text: qsTr("Camera class ID") }
 
                     QGCTextField {
                         id: classIdField
 
                         Layout.fillWidth: true
-                        Accessible.name: qsTr("Camera class ID (optional)")
-                        placeholderText: qsTr("Any class")
-                        text: String(dialog.savedRule?.condition?.class_id ?? "")
+                        Accessible.name: qsTr("Camera class ID")
+                        text: String(dialog.savedRule?.condition?.model ? "" : (dialog.savedRule?.condition?.class_id ?? ""))
                         validator: IntValidator { bottom: 0; top: 32767; locale: "C" }
                     }
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: dialog.needsDetection && !!dialog.namedClass
+                    text: dialog.namedClass ? qsTr("Camera model %1").arg(dialog.namedClass.model) : ""
+                    textFormat: Text.PlainText
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    wrapMode: Text.Wrap
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: dialog.needsDetection && !dialog.namedClass && !dialog.useClassId && !root.editor.busy
+                        && root.editor.detectionCatalogAvailable && dialog.detectionChoices.length === 2
+                    text: qsTr("To choose a name, set camera class labels in Maintenance.")
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    wrapMode: Text.Wrap
                 }
 
                 QGCLabel {
@@ -631,6 +736,107 @@ ColumnLayout {
                     enabled: steps.count < 4
                     text: qsTr("Add step")
                     onClicked: dialog.appendStep()
+                }
+
+                QGCButton {
+                    Layout.fillWidth: true
+                    visible: root.editor.behaviorsAvailable
+                    enabled: !root.editor.busy
+                    text: dialog.behaviorsExpanded ? qsTr("Reusable behaviors ▾") : qsTr("Reusable behaviors ▸")
+                    onClicked: {
+                        dialog.behaviorsExpanded = !dialog.behaviorsExpanded
+                        if (dialog.behaviorsExpanded)
+                            root.editor.loadBehaviors()
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: dialog.behaviorsExpanded && root.editor.behaviorsAvailable
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        QGCComboBox {
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("Reusable behavior")
+                            model: dialog.availableBehaviors
+                            textRole: "name"
+                            plainText: true
+                            currentIndex: dialog.behaviorIndex
+                            displayText: dialog.behaviorIndex < 0 ? qsTr("Choose a behavior…") : currentText
+                            onActivated: index => {
+                                dialog.confirmRemoveBehavior = false
+                                dialog.behaviorId = dialog.availableBehaviors[index].behavior_id
+                            }
+                        }
+
+                        QGCButton {
+                            text: qsTr("Copy steps")
+                            enabled: root.editor.canEdit && !!dialog.selectedBehavior
+                                && (dialog.arrival || !dialog.selectedBehavior.waypoint_only)
+                            onClicked: {
+                                dialog.copyBehaviorId = dialog.behaviorId
+                                dialog.copyActions = JSON.stringify(dialog.stepActions())
+                                dialog.copyAtWaypoint = dialog.arrival
+                                dialog.error = ""
+                                root.editor.loadBehavior(dialog.behaviorId, dialog.arrival)
+                            }
+                        }
+
+                        QGCButton {
+                            text: qsTr("Remove")
+                            enabled: root.editor.canEdit && !!dialog.selectedBehavior
+                            onClicked: dialog.confirmRemoveBehavior = !dialog.confirmRemoveBehavior
+                        }
+                    }
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        visible: !!dialog.selectedBehavior
+                        text: dialog.selectedBehavior?.waypoint_only && !dialog.arrival
+                            ? qsTr("This behavior contains a wait and can only be used at a waypoint.")
+                            : qsTr("Copy steps replaces the steps in this rule.")
+                        font.pointSize: ScreenTools.smallFontPointSize
+                        wrapMode: Text.Wrap
+                    }
+
+                    QGCButton {
+                        Layout.fillWidth: true
+                        visible: dialog.confirmRemoveBehavior && !!dialog.selectedBehavior
+                        enabled: root.editor.canEdit
+                        text: qsTr("Confirm removal from behavior library")
+                        onClicked: {
+                            dialog.confirmRemoveBehavior = false
+                            root.editor.deleteBehavior(dialog.behaviorId)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        QGCTextField {
+                            id: behaviorName
+
+                            Layout.fillWidth: true
+                            Accessible.name: qsTr("New behavior name")
+                            placeholderText: qsTr("New behavior name")
+                        }
+
+                        QGCButton {
+                            text: qsTr("Save steps")
+                            enabled: root.editor.canEdit && steps.count > 0 && behaviorName.text.trim().length > 0
+                            onClicked: root.editor.saveBehavior(behaviorName.text.trim(), dialog.stepActions())
+                        }
+                    }
+
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        visible: root.editor.ruleResourceMessage.length > 0
+                        text: root.editor.ruleResourceMessage
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                    }
                 }
 
                 QGCLabel {

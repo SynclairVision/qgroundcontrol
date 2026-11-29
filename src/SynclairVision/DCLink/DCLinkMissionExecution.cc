@@ -61,6 +61,19 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     if (reason == QStringLiteral("gcs_heartbeat_unavailable")) {
         return Editor::tr("DCLink is waiting for the ground station heartbeat.");
     }
+    if (reason == QStringLiteral("detection_model_unavailable")) {
+        return Editor::tr("DCLink could not verify the camera model required by this mission.");
+    }
+    if (reason == QStringLiteral("detection_model_mismatch")) {
+        const QString expected = data.value(QStringLiteral("expected_model")).toString();
+        const QString active = data.value(QStringLiteral("active_model")).toString();
+        return !DCLinkMissionJson::validDetectionModel(expected) || !DCLinkMissionJson::validDetectionModel(active)
+            ? Editor::tr("The active camera model does not match this mission.")
+            : Editor::tr("This mission needs camera model %1. The camera is using %2.").arg(expected, active);
+    }
+    if (reason == QStringLiteral("detection_class_mismatch")) {
+        return Editor::tr("A saved camera class has changed. Review the detection rule in Plan.");
+    }
     if (reason == QStringLiteral("external_control_lost") || reason == QStringLiteral("external_control_unavailable")) {
         return Editor::tr("Aircraft external control is unavailable.");
     }
@@ -118,9 +131,16 @@ QString historyReason(const QJsonObject& event, bool matched)
     const QString reason = event.value(QStringLiteral("reason")).toString();
     const QString area = event.value(QStringLiteral("area_name")).toString();
     const QJsonValue classId = event.value(QStringLiteral("class_id"));
+    const QString classLabel = event.value(QStringLiteral("class_label")).toString();
+    QString subject;
+    if (!classLabel.isEmpty()) {
+        subject = classLabel;
+    } else if (!classId.isUndefined()) {
+        subject = Editor::tr("class %1").arg(classId.toInt());
+    }
     if (matched) {
-        const QString detection = classId.isUndefined() ? Editor::tr("Camera detection matched")
-            : Editor::tr("Camera detected class %1").arg(classId.toInt());
+        const QString detection = subject.isEmpty() ? Editor::tr("Camera detection matched")
+                                                     : Editor::tr("Camera detected %1").arg(subject);
         if (reason == QStringLiteral("no_conditions")) {
             return Editor::tr("No conditions");
         }
@@ -138,11 +158,11 @@ QString historyReason(const QJsonObject& event, bool matched)
             return Editor::tr("Outside %1").arg(area);
         }
         if (reason == QStringLiteral("no_detection")) {
-            return classId.isUndefined() ? Editor::tr("No recent camera detection")
-                : Editor::tr("No recent camera detection of class %1").arg(classId.toInt());
+            return subject.isEmpty() ? Editor::tr("No recent camera detection")
+                                     : Editor::tr("No recent camera detection of %1").arg(subject);
         }
-        if (reason == QStringLiteral("class_not_detected") && !classId.isUndefined()) {
-            return Editor::tr("Camera saw other classes, but no class %1").arg(classId.toInt());
+        if (reason == QStringLiteral("class_not_detected") && !subject.isEmpty()) {
+            return Editor::tr("Camera saw other classes, but no %1").arg(subject);
         }
         if (reason == QStringLiteral("progress_not_reached")) {
             return Editor::tr("Leg ended before reaching this point");
@@ -159,6 +179,7 @@ QVariantMap historyEntry(const QJsonObject& event, int waypointCount)
     const QJsonValue elapsed = event.value(QStringLiteral("elapsed_s"));
     const QJsonValue percent = event.value(QStringLiteral("percent"));
     const QJsonValue classId = event.value(QStringLiteral("class_id"));
+    const QJsonValue classLabel = event.value(QStringLiteral("class_label"));
     const QJsonValue area = event.value(QStringLiteral("area_name"));
     const QString trigger = event.value(QStringLiteral("trigger")).toString();
     const QString outcome = event.value(QStringLiteral("outcome")).toString();
@@ -171,6 +192,8 @@ QVariantMap historyEntry(const QJsonObject& event, int waypointCount)
         !integral(rule, 1, DCLinkMissionJson::MAX_RULES) || !integral(elapsed, 0, 4294967295.0) ||
         (!percent.isUndefined() && (!legProgress || !integral(percent, 0, 100))) ||
         (!classId.isUndefined() && !integral(classId, 0, 32767)) ||
+        (!classLabel.isUndefined() &&
+         (classId.isUndefined() || !DCLinkMissionJson::validDetectionClassLabel(classLabel.toString()))) ||
         (!area.isUndefined() && !DCLinkMissionJson::validAreaName(area.toString()))) {
         return {};
     }
@@ -299,6 +322,36 @@ bool DCLinkMissionEditor::_runLostOnRestart() const
 int DCLinkMissionEditor::executionVehicleId() const
 {
     return _executionStatusFresh() ? _executionStatus.value(QStringLiteral("vehicle_system_id")).toInt() : 0;
+}
+
+QString DCLinkMissionEditor::activeDetectionModel() const
+{
+    const QString model = _executionStatus.value(QStringLiteral("detection_model")).toString();
+    return _executionStatusFresh() && DCLinkMissionJson::validDetectionModel(model) ? model : QString();
+}
+
+QString DCLinkMissionEditor::missionDetectionReason(const QVariantMap& metadata, const QString& activeModel) const
+{
+    const QJsonValue models = QJsonObject::fromVariantMap(metadata).value(QStringLiteral("detection_models"));
+    if (models.isUndefined() || (models.isArray() && models.toArray().isEmpty())) {
+        return {};
+    }
+    const QJsonArray entries = models.toArray();
+    if (!models.isArray() || entries.size() > DCLinkMissionJson::MAX_RULES ||
+        std::ranges::any_of(entries, [](const QJsonValue& entry) {
+            return !DCLinkMissionJson::validDetectionModel(entry.toString());
+        })) {
+        return tr("DCLink returned an invalid camera model requirement. Refresh the mission list.");
+    }
+    if (entries.size() > 1) {
+        return tr("This mission requires several camera models. Use one model in the detection rules.");
+    }
+    if (activeModel.isEmpty()) {
+        return explainReason(QStringLiteral("detection_model_unavailable"));
+    }
+    const QString expected = entries.first().toString();
+    return expected == activeModel ? QString() : explainReason(QStringLiteral("detection_model_mismatch"), {
+        {QStringLiteral("expected_model"), expected}, {QStringLiteral("active_model"), activeModel}});
 }
 
 QString DCLinkMissionEditor::startReason() const
@@ -494,14 +547,20 @@ void DCLinkMissionEditor::loadRunHistory()
 void DCLinkMissionEditor::startMission(const QString& savedId, quint32 savedRevision, int vehicleId,
                                        const QString& session)
 {
-    const bool confirmedRevision = std::ranges::any_of(_catalog, [&](const QVariant& item) {
+    const auto selected = std::ranges::find_if(_catalog, [&](const QVariant& item) {
         const QVariantMap record = item.toMap();
         return record.value(QStringLiteral("mission_id")).toString() == savedId &&
                record.value(QStringLiteral("revision")).toUInt() == savedRevision && launchable(record);
     });
-    if (!startReason().isEmpty() || !confirmedRevision || session != _client->serviceSession() ||
+    if (!startReason().isEmpty() || selected == _catalog.cend() || session != _client->serviceSession() ||
         vehicleId < 1 || vehicleId != executionVehicleId()) {
         _error = tr("The mission, connection or aircraft changed. Check readiness and confirm Start again.");
+        emit changed();
+        return;
+    }
+    const QString detectionReason = missionDetectionReason(selected->toMap(), activeDetectionModel());
+    if (!detectionReason.isEmpty()) {
+        _error = detectionReason;
         emit changed();
         return;
     }

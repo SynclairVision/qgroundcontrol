@@ -54,6 +54,14 @@ bool validText(const QString& message, int limit)
     return true;
 }
 
+bool supportsAction(const QJsonObject& action)
+{
+    const QString type = action.value(QStringLiteral("type")).toString();
+    return (type == QStringLiteral("notify") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("text")})) ||
+           (type == QStringLiteral("wait") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("duration_s")})) ||
+           (type == QStringLiteral("command") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("command_id")}));
+}
+
 bool supportsRule(const QJsonObject& rule)
 {
     const QString conditionKey = QStringLiteral("condition");
@@ -68,7 +76,9 @@ bool supportsRule(const QJsonObject& rule)
         const QJsonObject condition = conditionValue.toObject();
         if (condition.value(QStringLiteral("type")) != QStringLiteral("detection_present") ||
             (!hasKeys(condition, {QStringLiteral("type")}) &&
-             !hasKeys(condition, {QStringLiteral("type"), QStringLiteral("class_id")}))) {
+             !hasKeys(condition, {QStringLiteral("type"), QStringLiteral("class_id")}) &&
+             !hasKeys(condition, {QStringLiteral("type"), QStringLiteral("class_id"),
+                                 QStringLiteral("model"), QStringLiteral("class_label")}))) {
             return false;
         }
     }
@@ -102,21 +112,7 @@ bool supportsRule(const QJsonObject& rule)
         return false;
     }
     for (const auto& value : rule.value(QStringLiteral("actions")).toArray()) {
-        const QJsonObject action = value.toObject();
-        const QString type = action.value(QStringLiteral("type")).toString();
-        if (type == QStringLiteral("notify")) {
-            if (!hasKeys(action, {QStringLiteral("type"), QStringLiteral("text")})) {
-                return false;
-            }
-        } else if (type == QStringLiteral("wait")) {
-            if (!hasKeys(action, {QStringLiteral("type"), QStringLiteral("duration_s")})) {
-                return false;
-            }
-        } else if (type == QStringLiteral("command")) {
-            if (!hasKeys(action, {QStringLiteral("type"), QStringLiteral("command_id")})) {
-                return false;
-            }
-        } else {
+        if (!supportsAction(value.toObject())) {
             return false;
         }
     }
@@ -278,16 +274,29 @@ QString validateRule(const QJsonObject& rule, const QJsonArray& waypoints, const
         !validInteger(position.value(QStringLiteral("percent")), 0, 100)) {
         return QObject::tr("Enter a whole percentage from 0 to 100.");
     }
-    const QJsonValue classId = rule.value(QStringLiteral("condition")).toObject().value(QStringLiteral("class_id"));
+    const QJsonObject condition = rule.value(QStringLiteral("condition")).toObject();
+    const QJsonValue classId = condition.value(QStringLiteral("class_id"));
     if (!classId.isUndefined() && !validInteger(classId, 0, 32767)) {
         return QObject::tr("Enter a camera class ID from 0 to 32767 or leave it blank for any class.");
     }
-    const QJsonArray actions = rule.value(QStringLiteral("actions")).toArray();
+    if (condition.contains(QStringLiteral("model")) &&
+        (!validDetectionModel(condition.value(QStringLiteral("model")).toString()) ||
+         !validDetectionClassLabel(condition.value(QStringLiteral("class_label")).toString()))) {
+        return QObject::tr("Choose a valid camera model and class name.");
+    }
+    return validateActions(rule.value(QStringLiteral("actions")).toArray(), arrival);
+}
+
+QString validateActions(const QJsonArray& actions, bool arrival)
+{
     if (actions.isEmpty() || actions.size() > MAX_RULE_ACTIONS) {
         return QObject::tr("Add 1–%1 steps to this rule.").arg(MAX_RULE_ACTIONS);
     }
     for (const auto& value : actions) {
         const QJsonObject action = value.toObject();
+        if (!supportsAction(action)) {
+            return QObject::tr("Choose a supported step.");
+        }
         const QJsonValue type = action.value(QStringLiteral("type"));
         if (type == QStringLiteral("notify")) {
             if (!validText(action.value(QStringLiteral("text")).toString(), 100)) {
@@ -303,6 +312,21 @@ QString validateRule(const QJsonObject& rule, const QJsonArray& waypoints, const
         }
     }
     return {};
+}
+
+bool validBehaviorName(const QString& name)
+{
+    return validText(name, 48);
+}
+
+bool validDetectionModel(const QString& model)
+{
+    return validText(model, 15) && model.toUtf8().size() <= 15;
+}
+
+bool validDetectionClassLabel(const QString& label)
+{
+    return validText(label, 128);
 }
 
 QString validateArea(const QJsonObject& area)

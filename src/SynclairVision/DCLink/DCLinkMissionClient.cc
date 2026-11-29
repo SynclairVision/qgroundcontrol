@@ -97,6 +97,9 @@ bool knownAction(const QString& action)
         QStringLiteral("missions.create"),       QStringLiteral("missions.update"), QStringLiteral("missions.delete"),
         QStringLiteral("missions.import_route"), QStringLiteral("missions.start"), QStringLiteral("missions.cancel"),
         QStringLiteral("missions.run_status"),   QStringLiteral("missions.run_history"),
+        QStringLiteral("missions.detection_catalog"), QStringLiteral("missions.list_behaviors"),
+        QStringLiteral("missions.get_behavior"), QStringLiteral("missions.create_behavior"),
+        QStringLiteral("missions.delete_behavior"),
     };
     return actions.contains(action);
 }
@@ -211,7 +214,10 @@ QString DCLinkMissionClient::request(const QString& action, const QVariantMap& p
     const bool mutation = action != QStringLiteral("missions.capabilities") &&
                           action != QStringLiteral("missions.list") && action != QStringLiteral("missions.get") &&
                           action != QStringLiteral("missions.run_status") &&
-                          action != QStringLiteral("missions.run_history");
+                          action != QStringLiteral("missions.run_history") &&
+                          action != QStringLiteral("missions.detection_catalog") &&
+                          action != QStringLiteral("missions.list_behaviors") &&
+                          action != QStringLiteral("missions.get_behavior");
     const QJsonObject bindingData{
         {QStringLiteral("host"), _digiview->host()},
         {QStringLiteral("port"), _digiview->port()},

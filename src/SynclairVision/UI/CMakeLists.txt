@@ -26,6 +26,7 @@ qt_add_qml_module(SynclairVisionUIModule
         ../DCLink/DCLinkMissionJson.cc
         ../DCLink/DCLinkMissionJson.h
         ../DCLink/DCLinkMissionPlanImport.cc
+        ../DCLink/DCLinkMissionResources.cc
         ../Digiview/DigiviewProtocolEnums.h
         SVBackend.cc
         SVBackend.h

@@ -25,6 +25,12 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QVariantList waypoints READ waypoints NOTIFY changed)
     Q_PROPERTY(QVariantList areas READ areas NOTIFY changed)
     Q_PROPERTY(QVariantList missionCommands READ missionCommands NOTIFY changed)
+    Q_PROPERTY(bool detectionCatalogAvailable READ detectionCatalogAvailable NOTIFY changed)
+    Q_PROPERTY(QVariantMap detectionCatalog READ detectionCatalog NOTIFY changed)
+    Q_PROPERTY(bool behaviorsAvailable READ behaviorsAvailable NOTIFY changed)
+    Q_PROPERTY(QVariantList behaviors READ behaviors NOTIFY changed)
+    Q_PROPERTY(QString ruleResourceMessage READ ruleResourceMessage NOTIFY changed)
+    Q_PROPERTY(QString activeDetectionModel READ activeDetectionModel NOTIFY changed)
     Q_PROPERTY(QString missionId READ missionId NOTIFY changed)
     Q_PROPERTY(quint32 revision READ revision NOTIFY changed)
     Q_PROPERTY(bool dirty READ dirty NOTIFY changed)
@@ -73,6 +79,12 @@ public:
     QVariantList waypoints() const;
     QVariantList areas() const;
     QVariantList missionCommands() const;
+    bool detectionCatalogAvailable() const;
+    QVariantMap detectionCatalog() const;
+    bool behaviorsAvailable() const;
+    QVariantList behaviors() const;
+    QString ruleResourceMessage() const { return _ruleResourceMessage; }
+    QString activeDetectionModel() const;
     QString missionId() const;
     quint32 revision() const;
     bool dirty() const;
@@ -140,6 +152,12 @@ public:
                                   const QVariantMap& condition, const QString& areaId);
     Q_INVOKABLE void removeRule(int index);
     Q_INVOKABLE void moveRule(int from, int to);
+    Q_INVOKABLE void loadDetectionCatalog();
+    Q_INVOKABLE void loadBehaviors();
+    Q_INVOKABLE void loadBehavior(const QString& id, bool arrival);
+    Q_INVOKABLE void saveBehavior(const QString& name, const QVariantList& actions);
+    Q_INVOKABLE void deleteBehavior(const QString& id);
+    Q_INVOKABLE QString missionDetectionReason(const QVariantMap& metadata, const QString& activeModel) const;
     Q_INVOKABLE void save();
     Q_INVOKABLE void reload();
     Q_INVOKABLE void deleteMission();
@@ -156,6 +174,7 @@ signals:
     void changed();
     void catalogChanged();
     void routeLoaded();
+    void behaviorLoaded(const QString& id, const QVariantList& actions);
 
 private:
     QVariantMap _endpoint() const;
@@ -174,6 +193,12 @@ private:
     void _invalidateCatalog();
     void _loadRecord(const QVariantMap& record);
     void _applyMutation(const QVariantMap& data);
+    bool _supportsOperation(const QString& action) const;
+    static bool _isBehaviorMutation(const QString& action);
+    void _clearRuleResources();
+    void _finishRuleResource(const QString& action, const QString& code, const QVariantMap& data,
+                             const QString& requested);
+    void _finishBehaviorMutation(const QString& action, const QString& code, const QVariantMap& data);
     bool _executionStatusFresh() const;
     bool _runFresh() const;
     bool _runLostOnRestart() const;
@@ -197,12 +222,17 @@ private:
     QString _verifiedSession;
     QVariantMap _verifiedEndpoint;
     QString _requestId;
-    QString _requestedMissionId;
+    QString _requestedRecordId;
     QString _purpose;
     QString _error;
     QString _storageError;
     bool _conflict = false;
     bool _reviewedCatalog = false;
+    bool _reviewedBehaviorCatalog = false;
+    bool _allowBehaviorWait = false;
+    QVariantMap _detectionCatalog;
+    QVariantList _behaviors;
+    QString _ruleResourceMessage;
     int _listRetries = 0;
     int _selectedWaypoint = -1;
     QTimer _runPoll;

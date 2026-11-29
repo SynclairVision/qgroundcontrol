@@ -136,6 +136,10 @@ before selecting **Confirm Start**. The picker uses the current DCLink library
 and leaves the Plan draft alone. If the saved revision changes or is deleted,
 refresh and choose a saved revision again.
 
+Rules with a named camera class require the model saved with the rule. Fly View
+shows the requirement before confirmation if the camera model is different or
+unavailable. Update the camera model or review the rule in Plan.
+
 The Fly View mission panel and status strip show the running mission, revision and waypoint
 progress separately from the draft. New saves affect the shared library, and an
 admitted run continues with the original route. **Cancel run** requests Hold
@@ -196,6 +200,17 @@ requires a new operator confirmation.
     verify the waypoint rule matched. Choose **Update history** after the
     leg reaches 50% and verify the other rule was skipped with a camera reason.
     Start a fresh run and cancel during the wait with the history expanded.
+13. In Maintenance, give the active scan model a class label. In QGC choose the
+    same name under **Only if → Camera sees an object** and save the route.
+    Open it in Maintenance and confirm the label and steps. With the same
+    camera model, check that Fly View allows confirmation when the aircraft is
+    ready. Switch the camera to another model and confirm Start is blocked.
+14. In the rule editor, expand **Reusable behaviors**, enter a name, and select
+    **Save steps**. Open another rule or the Maintenance editor, select the
+    behavior, and copy its steps. Edit the copy, save the mission, and remove
+    the behavior from the library. Reopen the mission and check that the edited
+    steps are still present. Try copying a wait to a leg rule and confirm the
+    editor explains that the behavior requires a waypoint.
 
 ## Planning destination and ownership
 
@@ -346,9 +361,11 @@ The editor displays waypoint numbers and saves stable waypoint IDs. Removing
 a referenced point or changing a leg's order requires fixing the affected
 rule before saving.
 
-Set **Condition** to **Camera sees an object** to require a fresh active
-classified detection. Leave **Camera class ID (optional)** blank for any class
-or enter the numeric ID from your camera model. Waypoint, leg-start, and
+Under **Only if**, choose **Camera sees an object** to require a fresh,
+classified detection. Select a class name from the current model or choose
+**Any class**. The names come from the camera configuration used in Maintenance.
+**Enter class ID…** keeps numeric conditions available. A saved named condition
+keeps its model and class label even when another model is loaded. Waypoint, leg-start, and
 percentage rules check the condition once at the selected event. **Anywhere
 on the leg** runs once on the first match while that leg is active. With
 no camera or area condition, it runs at the beginning of the leg. A missing,
@@ -360,6 +377,11 @@ waypoint 2, show “Starting observation”, wait 10 seconds, then show
 “Observation complete”.
 Wait steps are available at waypoint arrivals. Use the arrow buttons to reorder
 steps. Rules that share a trigger use the order shown in the card list.
+
+Expand **Reusable behaviors** below the steps to save a named sequence or copy
+one into the rule. QGC and Maintenance use the same behavior library. Copying
+replaces the rule's steps, and you can edit the copy before applying the rule.
+Each saved mission revision keeps its own steps when a behavior is removed.
 
 Refresh the DCLink mission library to load the compatible command choices.
 **Face north** is available at waypoint and leg triggers. DCLink pauses at
