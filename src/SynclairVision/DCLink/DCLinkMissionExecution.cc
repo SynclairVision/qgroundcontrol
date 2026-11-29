@@ -106,6 +106,24 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     if (reason == QStringLiteral("mission_command_position_out_of_bounds")) {
         return Editor::tr("Aircraft position is outside the limits for the mission command.");
     }
+    if (reason == QStringLiteral("mission_observation_timeout")) {
+        return Editor::tr("The aircraft did not settle for observation in time.");
+    }
+    if (reason == QStringLiteral("mission_observation_position_out_of_bounds")) {
+        return Editor::tr("Aircraft position is outside the limits for observation.");
+    }
+    if (reason == QStringLiteral("mission_sighting_failed")) {
+        return Editor::tr("DCLink could not save the sighting.");
+    }
+    if (reason == QStringLiteral("mission_image_unavailable")) {
+        return Editor::tr("The onboard DigiView video is unavailable for image capture.");
+    }
+    if (reason == QStringLiteral("mission_image_timeout")) {
+        return Editor::tr("Image capture timed out.");
+    }
+    if (reason == QStringLiteral("mission_image_failed")) {
+        return Editor::tr("DCLink could not save the image.");
+    }
     if (reason == QStringLiteral("command_ended")) {
         return Editor::tr("DCLink released the mission");
     }
@@ -123,6 +141,67 @@ bool integral(const QJsonValue& field, double minimum, double maximum)
 {
     const double value = field.toDouble();
     return field.isDouble() && value >= minimum && value <= maximum && std::floor(value) == value;
+}
+
+QString historyTime(const QJsonValue& elapsed)
+{
+    const quint64 seconds = elapsed.toVariant().toULongLong();
+    return QStringLiteral("+%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+bool validObservation(const QJsonObject& event)
+{
+    const QString type = event.value(QStringLiteral("type")).toString();
+    const QJsonValue ruleId = event.value(QStringLiteral("rule_id"));
+    const QJsonValue actionIndex = event.value(QStringLiteral("action_index"));
+    const QJsonValue latitude = event.value(QStringLiteral("latitude_deg"));
+    const QJsonValue longitude = event.value(QStringLiteral("longitude_deg"));
+    const QJsonValue altitude = event.value(QStringLiteral("altitude_m"));
+    if (!DCLinkMissionJson::isObservationAction(type) || !validUuid(ruleId.toVariant()) ||
+        !integral(actionIndex, 1, DCLinkMissionJson::MAX_RULE_ACTIONS) ||
+        !integral(event.value(QStringLiteral("elapsed_s")), 0, 4294967295.0) ||
+        !latitude.isDouble() || !longitude.isDouble() || !altitude.isDouble() ||
+        !std::isfinite(latitude.toDouble()) || std::abs(latitude.toDouble()) > 90 ||
+        !std::isfinite(longitude.toDouble()) || std::abs(longitude.toDouble()) > 180 ||
+        !std::isfinite(altitude.toDouble())) {
+        return false;
+    }
+
+    if (type == QStringLiteral("observe")) {
+        return integral(event.value(QStringLiteral("duration_s")), 1, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS);
+    }
+    const QString prefix = QStringLiteral("%1-%2").arg(ruleId.toString()).arg(actionIndex.toInt());
+    if (type == QStringLiteral("capture_image")) {
+        return event.value(QStringLiteral("image_name")) == prefix + QStringLiteral(".jpg");
+    }
+    const QJsonValue sightingName = event.value(QStringLiteral("sighting_name"));
+    return sightingName.isUndefined() || sightingName == prefix + QStringLiteral(".json");
+}
+
+QVariantMap observationEntry(const QJsonObject& event)
+{
+    using Editor = DCLinkMissionEditor;
+    const QString type = event.value(QStringLiteral("type")).toString();
+    const QJsonValue elapsed = event.value(QStringLiteral("elapsed_s"));
+    const QString location = Editor::tr("Aircraft at %1, %2")
+        .arg(event.value(QStringLiteral("latitude_deg")).toDouble(), 0, 'f', 6)
+        .arg(event.value(QStringLiteral("longitude_deg")).toDouble(), 0, 'f', 6);
+    QString title;
+    QString reason;
+    if (type == QStringLiteral("capture_image")) {
+        title = Editor::tr("Image saved");
+        reason = event.value(QStringLiteral("image_name")).toString();
+    } else if (type == QStringLiteral("observe")) {
+        title = Editor::tr("Observation finished");
+        reason = Editor::tr("%1 s observed").arg(event.value(QStringLiteral("duration_s")).toInt());
+    } else {
+        title = Editor::tr("Sighting marked");
+        reason = Editor::tr("%1 m relative to Home").arg(event.value(QStringLiteral("altitude_m")).toDouble(),
+                                                        0, 'g', 6);
+    }
+    return {{QStringLiteral("title"), title}, {QStringLiteral("location"), location},
+            {QStringLiteral("reason"), reason}, {QStringLiteral("time"), historyTime(elapsed)},
+            {QStringLiteral("elapsed_s"), elapsed.toVariant()}};
 }
 
 QString historyReason(const QJsonObject& event, bool matched)
@@ -212,12 +291,10 @@ QVariantMap historyEntry(const QJsonObject& event, int waypointCount)
     } else {
         location = Editor::tr("%1% of leg %2 → %3").arg(percent.toInt()).arg(from).arg(from + 1);
     }
-    const quint64 seconds = elapsed.toVariant().toULongLong();
-    const QString time = QStringLiteral("+%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
     return {{QStringLiteral("title"), (matched ? Editor::tr("Rule %1 matched") : Editor::tr("Rule %1 skipped"))
                  .arg(rule.toInt())},
             {QStringLiteral("location"), location}, {QStringLiteral("reason"), reason},
-            {QStringLiteral("time"), time}};
+            {QStringLiteral("time"), historyTime(elapsed)}, {QStringLiteral("elapsed_s"), elapsed.toVariant()}};
 }
 
 bool launchable(const QVariantMap& record)
@@ -409,8 +486,15 @@ QString DCLinkMissionEditor::runText() const
         const QJsonValue remaining = event.value(QStringLiteral("remaining_s"));
         if (validUuid(event.value(QStringLiteral("rule_id")).toVariant()) &&
             integral(event.value(QStringLiteral("action_index")), 1, DCLinkMissionJson::MAX_RULE_ACTIONS)) {
-            if (type == QStringLiteral("wait") && integral(remaining, 0, 60)) {
+            if (type == QStringLiteral("wait") && integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS)) {
                 details = tr("Waiting · %1 s · %2").arg(remaining.toInt()).arg(details);
+            } else if (type == QStringLiteral("observe") &&
+                       integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS + 10)) {
+                details = tr("Observing · %1 s · %2").arg(remaining.toInt()).arg(details);
+            } else if (type == QStringLiteral("mark_sighting") && integral(remaining, 0, 3)) {
+                details = tr("Marking sighting · %1").arg(details);
+            } else if (type == QStringLiteral("capture_image") && integral(remaining, 0, 8)) {
+                details = tr("Capturing image · %1").arg(details);
             } else if (type == QStringLiteral("command") &&
                        integral(remaining, 0, DCLinkMissionJson::MAX_COMMAND_STEP_SECONDS)) {
                 const QString id = event.value(QStringLiteral("command_id")).toString();
@@ -534,6 +618,20 @@ QVariantList DCLinkMissionEditor::runHistory() const
     return runHistoryAvailable() ? _runHistory : QVariantList{};
 }
 
+QVariantMap DCLinkMissionEditor::lastSighting() const
+{
+    if (!_runFresh()) {
+        return {};
+    }
+    const QJsonObject event = QJsonObject::fromVariantMap(_run.value(QStringLiteral("last_sighting")).toMap());
+    if (event.value(QStringLiteral("type")) != QStringLiteral("mark_sighting") || !validObservation(event)) {
+        return {};
+    }
+    return {{QStringLiteral("latitude"), event.value(QStringLiteral("latitude_deg")).toDouble()},
+            {QStringLiteral("longitude"), event.value(QStringLiteral("longitude_deg")).toDouble()},
+            {QStringLiteral("vehicleSystemId"), _run.value(QStringLiteral("vehicle_system_id")).toInt()}};
+}
+
 void DCLinkMissionEditor::loadRunHistory()
 {
     if (canLoadRunHistory()) {
@@ -602,9 +700,13 @@ void DCLinkMissionEditor::_receiveRunHistory(const QVariantMap& result)
     const QJsonValue eventsValue = data.value(QStringLiteral("events"));
     const QJsonArray events = eventsValue.toArray();
     const QJsonValue omitted = data.value(QStringLiteral("omitted"));
+    const QJsonValue observationsValue = data.value(QStringLiteral("observations"));
+    const QJsonArray observations = observationsValue.toArray();
     bool valid = result.value(QStringLiteral("result")) == QStringLiteral("ok") &&
                  data.value(QStringLiteral("run_id")) == _runHistoryFor && eventsValue.isArray() &&
                  events.size() <= MAX_HISTORY_EVENTS &&
+                 (observationsValue.isUndefined() ||
+                  (observationsValue.isArray() && observations.size() <= MAX_HISTORY_EVENTS)) &&
                  integral(omitted, 0, DCLinkMissionJson::MAX_RULES - events.size());
     QVariantList history;
     QSet<int> ruleNumbers;
@@ -623,7 +725,24 @@ void DCLinkMissionEditor::_receiveRunHistory(const QVariantMap& result)
         lastElapsed = elapsed;
         history.prepend(entry);
     }
+    lastElapsed = -1;
+    for (const QJsonValue& value : observations) {
+        if (!valid) {
+            break;
+        }
+        const QJsonObject event = value.toObject();
+        const double elapsed = event.value(QStringLiteral("elapsed_s")).toDouble();
+        valid = validObservation(event) && elapsed >= lastElapsed;
+        if (valid) {
+            history.prepend(observationEntry(event));
+        }
+        lastElapsed = elapsed;
+    }
     if (valid) {
+        std::stable_sort(history.begin(), history.end(), [](const QVariant& left, const QVariant& right) {
+            const QString elapsed = QStringLiteral("elapsed_s");
+            return left.toMap().value(elapsed).toDouble() > right.toMap().value(elapsed).toDouble();
+        });
         _runHistory = history;
         _runHistoryOmitted = omitted.toInt();
         _runHistoryLoaded = true;

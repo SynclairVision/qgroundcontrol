@@ -25,6 +25,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QVariantList waypoints READ waypoints NOTIFY changed)
     Q_PROPERTY(QVariantList areas READ areas NOTIFY changed)
     Q_PROPERTY(QVariantList missionCommands READ missionCommands NOTIFY changed)
+    Q_PROPERTY(bool observationActionsAvailable READ observationActionsAvailable NOTIFY changed)
     Q_PROPERTY(bool detectionCatalogAvailable READ detectionCatalogAvailable NOTIFY changed)
     Q_PROPERTY(QVariantMap detectionCatalog READ detectionCatalog NOTIFY changed)
     Q_PROPERTY(bool behaviorsAvailable READ behaviorsAvailable NOTIFY changed)
@@ -68,6 +69,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(bool canLoadRunHistory READ canLoadRunHistory NOTIFY changed)
     Q_PROPERTY(QString runHistoryStatus READ runHistoryStatus NOTIFY changed)
     Q_PROPERTY(QVariantList runHistory READ runHistory NOTIFY changed)
+    Q_PROPERTY(QVariantMap lastSighting READ lastSighting NOTIFY changed)
     Q_PROPERTY(int selectedWaypoint READ selectedWaypoint WRITE setSelectedWaypoint NOTIFY changed)
 
 public:
@@ -79,6 +81,7 @@ public:
     QVariantList waypoints() const;
     QVariantList areas() const;
     QVariantList missionCommands() const;
+    bool observationActionsAvailable() const;
     bool detectionCatalogAvailable() const;
     QVariantMap detectionCatalog() const;
     bool behaviorsAvailable() const;
@@ -129,6 +132,7 @@ public:
     bool canLoadRunHistory() const;
     QString runHistoryStatus() const;
     QVariantList runHistory() const;
+    QVariantMap lastSighting() const;
 
     int selectedWaypoint() const { return _selectedWaypoint; }
 
@@ -179,7 +183,7 @@ signals:
 private:
     QVariantMap _endpoint() const;
     QVariantMap _draft() const;
-    QString _commandStepSaveReason(const QJsonObject& mission) const;
+    QString _stepSaveReason(const QJsonObject& content) const;
     void _setDraft(const QVariantMap& draft);
     void _editMission(const QVariantMap& mission);
     void _createDraft(const QVariantMap& mission);

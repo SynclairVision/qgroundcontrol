@@ -58,8 +58,12 @@ bool supportsAction(const QJsonObject& action)
 {
     const QString type = action.value(QStringLiteral("type")).toString();
     return (type == QStringLiteral("notify") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("text")})) ||
-           (type == QStringLiteral("wait") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("duration_s")})) ||
-           (type == QStringLiteral("command") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("command_id")}));
+           ((type == QStringLiteral("wait") || type == QStringLiteral("observe")) &&
+            hasKeys(action, {QStringLiteral("type"), QStringLiteral("duration_s")})) ||
+           (type == QStringLiteral("command") &&
+            hasKeys(action, {QStringLiteral("type"), QStringLiteral("command_id")})) ||
+           (isObservationAction(type) && type != QStringLiteral("observe") &&
+            hasKeys(action, {QStringLiteral("type")}));
 }
 
 bool supportsRule(const QJsonObject& rule)
@@ -307,8 +311,13 @@ QString validateActions(const QJsonArray& actions, bool arrival)
             if (!validCommandId(action.value(QStringLiteral("command_id")).toString())) {
                 return QObject::tr("Choose a valid mission command.");
             }
-        } else if (!arrival || !validInteger(action.value(QStringLiteral("duration_s")), 1, 60)) {
-            return QObject::tr("Wait steps need 1–60 whole seconds and can only be used at waypoint arrivals.");
+        } else if (type == QStringLiteral("wait") || type == QStringLiteral("observe")) {
+            if (type == QStringLiteral("wait") && !arrival) {
+                return QObject::tr("Wait steps can only be used at waypoint arrivals.");
+            }
+            if (!validInteger(action.value(QStringLiteral("duration_s")), 1, MAX_TIMED_STEP_SECONDS)) {
+                return QObject::tr("Enter a duration of 1–%1 whole seconds.").arg(MAX_TIMED_STEP_SECONDS);
+            }
         }
     }
     return {};
@@ -404,6 +413,12 @@ bool validCommandId(const QString& id)
 {
     static const QRegularExpression pattern(QStringLiteral(R"(\A[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*\z)"));
     return id.size() <= 64 && pattern.match(id).hasMatch();
+}
+
+bool isObservationAction(const QString& type)
+{
+    return type == QStringLiteral("mark_sighting") || type == QStringLiteral("capture_image") ||
+           type == QStringLiteral("observe");
 }
 
 QVariantList compatibleCommands(const QJsonObject& capabilities)
@@ -542,7 +557,7 @@ QString validateMission(const QJsonObject& mission)
         }
     }
     if (totalWait > 300) {
-        return QObject::tr("All Wait steps together may total at most 300 seconds.");
+        return QObject::tr("Wait and timed observation steps together may total at most 300 seconds.");
     }
     if (QJsonDocument(mission).toJson(QJsonDocument::Compact).size() > 262144) {
         return QObject::tr("The mission exceeds the DCLink document size limit.");

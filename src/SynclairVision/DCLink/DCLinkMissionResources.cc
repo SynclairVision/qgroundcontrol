@@ -139,7 +139,10 @@ void DCLinkMissionEditor::saveBehavior(const QString& name, const QVariantList& 
         return;
     }
     const QJsonArray steps = QJsonArray::fromVariantList(actions);
-    const QString error = DCLinkMissionJson::validateActions(steps, true);
+    QString error = DCLinkMissionJson::validateActions(steps, true);
+    if (error.isEmpty()) {
+        error = _stepSaveReason(QJsonObject{{QStringLiteral("actions"), steps}});
+    }
     if (!DCLinkMissionJson::validBehaviorName(name) || !error.isEmpty()) {
         _ruleResourceMessage = error.isEmpty() ? tr("Use a behavior name of 1–48 characters.") : error;
         emit changed();

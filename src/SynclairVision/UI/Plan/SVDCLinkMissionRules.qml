@@ -51,6 +51,12 @@ ColumnLayout {
     function stepText(action) {
         if (action.type === "wait")
             return qsTr("Wait %1 s").arg(action.duration_s)
+        if (action.type === "observe")
+            return qsTr("Observe for %1 s").arg(action.duration_s)
+        if (action.type === "mark_sighting")
+            return qsTr("Mark sighting")
+        if (action.type === "capture_image")
+            return qsTr("Capture image")
         if (action.type === "command") {
             const command = _commands.find(candidate => candidate.id === action.command_id)
             return command?.label || qsTr("Unavailable command · %1").arg(action.command_id)
@@ -397,21 +403,31 @@ ColumnLayout {
                 const actions = []
                 for (let i = 0; i < steps.count; ++i) {
                     const step = steps.get(i)
-                    if (step.actionType === "wait") {
-                        actions.push({ type: "wait", duration_s: Number(step.seconds) })
+                    if (step.actionType === "wait" || step.actionType === "observe") {
+                        actions.push({ type: step.actionType, duration_s: Number(step.seconds) })
                     } else if (step.actionType === "command") {
                         actions.push({ type: "command", command_id: step.commandId })
-                    } else {
+                    } else if (step.actionType === "notify") {
                         actions.push({ type: "notify", text: step.message })
+                    } else {
+                        actions.push({ type: step.actionType })
                     }
                 }
                 return actions
             }
 
-            function actionChoices(allowWait) {
+            function actionChoices(currentAction) {
                 const options = [{ kind: "notify", label: qsTr("Show message"), commandId: "" }]
-                if (allowWait)
+                if (arrival || currentAction === "wait")
                     options.push({ kind: "wait", label: qsTr("Wait at waypoint"), commandId: "" })
+                const observations = [{ kind: "mark_sighting", label: qsTr("Mark sighting"), commandId: "" },
+                    { kind: "capture_image", label: qsTr("Capture image"), commandId: "" },
+                    { kind: "observe", label: qsTr("Observe for a set time"), commandId: "" }]
+                const canAddObservations = !root.editor.fresh || root.editor.observationActionsAvailable
+                for (const observation of observations) {
+                    if (canAddObservations || observation.kind === currentAction)
+                        options.push(observation)
+                }
                 for (const command of root._commands)
                     options.push({ kind: "command", label: command.label, commandId: command.id })
                 return options
@@ -646,8 +662,7 @@ ColumnLayout {
                         required property string message
                         required property string seconds
                         required property string commandId
-                        readonly property var actionChoices: dialog.actionChoices(
-                            dialog.arrival || actionType === "wait")
+                        readonly property var actionChoices: dialog.actionChoices(actionType)
                         readonly property int actionSelection: actionChoices.findIndex(choice =>
                             choice.kind === actionType && choice.commandId === commandId)
 
@@ -706,11 +721,11 @@ ColumnLayout {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            visible: stepRow.actionType === "wait"
+                            visible: stepRow.actionType === "wait" || stepRow.actionType === "observe"
 
                             QGCTextField {
                                 Layout.fillWidth: true
-                                Accessible.name: qsTr("Wait seconds")
+                                Accessible.name: qsTr("Step %1 duration in seconds").arg(stepRow.index + 1)
                                 text: stepRow.seconds
                                 validator: IntValidator { bottom: 1; top: 60; locale: "C" }
                                 onTextEdited: steps.setProperty(stepRow.index, "seconds", text)
@@ -721,10 +736,23 @@ ColumnLayout {
 
                         QGCLabel {
                             Layout.fillWidth: true
-                            visible: stepRow.actionType === "command"
-                            text: stepRow.actionSelection < 0
-                                ? qsTr("Choose another step or refresh a compatible DCLink.")
-                                : qsTr("The route resumes when the command completes.")
+                            visible: text.length > 0
+                            text: {
+                                switch (stepRow.actionType) {
+                                case "mark_sighting":
+                                    return qsTr("Save the aircraft position as a sighting.")
+                                case "capture_image":
+                                    return qsTr("Save a still from the onboard DigiView feed.")
+                                case "observe":
+                                    return qsTr("Hold the aircraft in place for this duration.")
+                                case "command":
+                                    return stepRow.actionSelection < 0
+                                        ? qsTr("Choose another step or refresh a compatible DCLink.")
+                                        : qsTr("The route resumes when the command completes.")
+                                default:
+                                    return ""
+                                }
+                            }
                             font.pointSize: ScreenTools.smallFontPointSize
                             wrapMode: Text.Wrap
                         }

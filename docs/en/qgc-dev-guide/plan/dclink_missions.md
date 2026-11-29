@@ -211,6 +211,16 @@ requires a new operator confirmation.
     the behavior from the library. Reopen the mission and check that the edited
     steps are still present. Try copying a wait to a leg rule and confirm the
     editor explains that the behavior requires a waypoint.
+15. With a DCLink build that supports observation actions, create a rule with
+    **Mark sighting**, **Capture image**, then **Observe for a set time**. Set
+    the duration to 10 seconds. Save the mission and start it in SITL with a
+    working onboard DigiView stream or a local test stream. Check the
+    aircraft position on the Fly map. Open **Run history**, select **Update
+    history**, and check the saved image name and completed duration. Check
+    that the aircraft holds during observation and continues on its route.
+    Repeat with **Cancel run** during observation and check that it goes to
+    Hold. Repeat with the feed unavailable and check the capture error and
+    Hold handoff.
 
 ## Planning destination and ownership
 
@@ -377,6 +387,21 @@ waypoint 2, show “Starting observation”, wait 10 seconds, then show
 “Observation complete”.
 Wait steps are available at waypoint arrivals. Use the arrow buttons to reorder
 steps. Rules that share a trigger use the order shown in the card list.
+
+For observation at a waypoint or along a leg, add **Mark sighting**, **Capture
+image**, or **Observe for a set time**. Mark sighting records the aircraft
+location when the step runs. The latest sighting for the selected aircraft and
+run appears on the Fly map. Capture image saves a JPEG from the onboard DigiView
+feed. Timed observation settles the aircraft at its current position and holds
+for 1–60 seconds, then continues. Wait and timed observation steps share the
+mission's 300-second duration limit.
+
+Flight status shows the current observation step. **Run history** shows recent
+completed observation actions, including the saved JPEG name. Sighting records
+and photos are saved onboard under `logs/mission-observations/<run_id>/`. They
+remain available after the flight. Use **Cancel run** to stop the run and hand
+the aircraft off to Hold. An observation action that fails or times out also
+stops the run and hands off to Hold.
 
 Expand **Reusable behaviors** below the steps to save a named sequence or copy
 one into the rule. QGC and Maintenance use the same behavior library. Copying

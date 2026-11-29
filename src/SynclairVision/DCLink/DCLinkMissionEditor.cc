@@ -182,20 +182,37 @@ bool DCLinkMissionEditor::canSave() const
     return saveReason().isEmpty();
 }
 
-QString DCLinkMissionEditor::_commandStepSaveReason(const QJsonObject& content) const
+bool DCLinkMissionEditor::observationActionsAvailable() const
 {
+    return fresh() && _client->capabilities().value(QStringLiteral("features")).toStringList()
+                          .contains(QStringLiteral("mission_observation_actions"));
+}
+
+QString DCLinkMissionEditor::_stepSaveReason(const QJsonObject& content) const
+{
+    const QJsonObject mission = content.value(QStringLiteral("mission")).toObject();
+    const QJsonObject& document = mission.isEmpty() ? content : mission;
+    QJsonArray actions = document.value(QStringLiteral("actions")).toArray();
+    for (const QJsonValue& rule : document.value(QStringLiteral("rules")).toArray()) {
+        for (const QJsonValue& action : rule.toObject().value(QStringLiteral("actions")).toArray()) {
+            actions.append(action);
+        }
+    }
+
     QSet<QString> compatibleIds;
     for (const QVariant& command : missionCommands()) {
         compatibleIds.insert(command.toMap().value(QStringLiteral("id")).toString());
     }
-    for (const QJsonValue& rule : content.value(QStringLiteral("rules")).toArray()) {
-        for (const QJsonValue& action : rule.toObject().value(QStringLiteral("actions")).toArray()) {
-            const QJsonObject step = action.toObject();
-            if (step.value(QStringLiteral("type")) == QStringLiteral("command") &&
-                !compatibleIds.contains(step.value(QStringLiteral("command_id")).toString())) {
-                return tr("A rule command is unavailable on this DCLink. "
-                          "Edit the step or connect a compatible DCLink.");
-            }
+    const bool observationSupported = observationActionsAvailable();
+    for (const QJsonValue& action : actions) {
+        const QJsonObject step = action.toObject();
+        const QString type = step.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("command") &&
+            !compatibleIds.contains(step.value(QStringLiteral("command_id")).toString())) {
+            return tr("A rule command is unavailable on this DCLink. Edit the step or connect a compatible DCLink.");
+        }
+        if (DCLinkMissionJson::isObservationAction(type) && !observationSupported) {
+            return tr("Update DCLink to save observation actions.");
         }
     }
     return {};
@@ -277,9 +294,9 @@ QString DCLinkMissionEditor::saveReason() const
     if (!destinationMatches()) {
         return tr("This draft belongs to another DCLink. Return to it, or make a copy for this destination.");
     }
-    const QString commandReason = _commandStepSaveReason(content);
-    if (!commandReason.isEmpty()) {
-        return commandReason;
+    const QString stepReason = _stepSaveReason(content);
+    if (!stepReason.isEmpty()) {
+        return stepReason;
     }
     if (conflict()) {
         return tr("The saved mission changed. Reload it or make a copy to preserve your edits.");
@@ -601,10 +618,9 @@ void DCLinkMissionEditor::_listPage(const QString& cursor)
 
 void DCLinkMissionEditor::_mutate(const QString& action, const QVariantMap& payload)
 {
-    const QString commandReason =
-        _commandStepSaveReason(QJsonObject::fromVariantMap(payload.value(QStringLiteral("mission")).toMap()));
-    if (!commandReason.isEmpty()) {
-        _error = commandReason;
+    const QString stepReason = _stepSaveReason(QJsonObject::fromVariantMap(payload));
+    if (!stepReason.isEmpty()) {
+        _error = stepReason;
         emit changed();
         return;
     }
@@ -802,12 +818,12 @@ void DCLinkMissionEditor::deleteMission()
 
 bool DCLinkMissionEditor::canRetry() const
 {
-    const auto content = _pendingMutation.value(QStringLiteral("payload")).toMap().value(QStringLiteral("mission"));
+    const auto payload = _pendingMutation.value(QStringLiteral("payload")).toMap();
     return !busy() && fresh() && reviewRequired() && !executionReviewRequired() &&
            _pendingMutation.value(QStringLiteral("process")).toString() == _processId &&
            _pendingMutation.value(QStringLiteral("session")).toString() == _client->serviceSession() &&
            _pendingMutation.value(QStringLiteral("endpoint")).toMap() == _endpoint() &&
-           _commandStepSaveReason(QJsonObject::fromVariantMap(content.toMap())).isEmpty();
+           _stepSaveReason(QJsonObject::fromVariantMap(payload)).isEmpty();
 }
 
 void DCLinkMissionEditor::retryChange()

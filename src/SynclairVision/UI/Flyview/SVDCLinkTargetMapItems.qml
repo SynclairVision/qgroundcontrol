@@ -16,7 +16,10 @@ MapItemGroup {
         && typeof _target.latitudeDeg === "number" && Number.isFinite(_target.latitudeDeg)
         && typeof _target.longitudeDeg === "number" && Number.isFinite(_target.longitudeDeg)
         && Math.abs(_target.latitudeDeg) <= 90 && Math.abs(_target.longitudeDeg) <= 180
+    readonly property var _sightingCoordinate: Number.isFinite(sighting.latitude)
+        ? QtPositioning.coordinate(sighting.latitude, sighting.longitude) : QtPositioning.coordinate()
     property var aircraftCoordinate: QtPositioning.coordinate()
+    property var sighting: ({})
     required property var client
     required property var mapControl
     property bool rangeRings: false
@@ -86,6 +89,34 @@ MapItemGroup {
         color: "transparent"
         radius: root._contextRange / 2
         visible: root.rangeRings && root._lineValid && root._contextRange > 0
+    }
+
+    MapQuickItem {
+        anchorPoint.x: sightingMarker.width / 2
+        anchorPoint.y: sightingMarker.height / 2
+        coordinate: root._sightingCoordinate
+        visible: coordinate.isValid
+        z: QGroundControl.zOrderMapItems
+
+        sourceItem: Rectangle {
+            id: sightingMarker
+
+            Accessible.name: qsTr("Latest sighting at aircraft position")
+            border.color: palette.text
+            color: palette.window
+            height: root.compact ? ScreenTools.defaultFontPixelHeight * 0.7
+                : sightingLabel.implicitHeight + ScreenTools.defaultFontPixelHeight * 0.5
+            radius: height / 2
+            width: root.compact ? height : sightingLabel.implicitWidth + ScreenTools.defaultFontPixelWidth * 2
+
+            QGCLabel {
+                id: sightingLabel
+
+                anchors.centerIn: parent
+                text: qsTr("Sighting · aircraft")
+                visible: !root.compact
+            }
+        }
     }
 
     MapQuickItem {

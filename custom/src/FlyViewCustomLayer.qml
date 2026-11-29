@@ -20,6 +20,7 @@ Item {
     readonly property var widgetLayer: flyView ? flyView.customLayerWidgetLayer : null
     readonly property var _activeVehicle: QGroundControl.multiVehicleManager.activeVehicle
     readonly property var _target: SVBackend.dclink.targetView
+    readonly property var _lastSighting: SVBackend.missionEditor.lastSighting
     readonly property bool _mainMap: !!flyView && flyView.customLayerMainWindowIsMap
     readonly property bool _overlayVisible: visible && SVState.synclairOverlay && !SVState.cursorTrackingSessionActive
     readonly property bool _targetMapAvailable: !!mapControl && typeof mapControl.addMapItemGroup === "function"
@@ -283,6 +284,8 @@ Item {
                 client: SVBackend.dclink
                 mapControl: root.mapControl
                 aircraftCoordinate: root._aircraftCoordinate
+                sighting: root._activeVehicle && root._lastSighting.vehicleSystemId === root._activeVehicle.id
+                    ? root._lastSighting : ({})
                 rangeRings: SVSettings.dclinkMapRangeRings
                 compact: !root._mainMap
                 onDetailsRequested: dclinkTargetViews.openDetails()
