@@ -24,6 +24,7 @@ ColumnLayout {
     readonly property var _waypoints: editor.waypoints
     readonly property var _areas: editor.areas
     readonly property var _commands: editor.missionCommands
+    readonly property string _headingCommandId: "copter/rotate_heading"
     readonly property string _entry: editor.currentEntry
     readonly property bool _brokenReference: _rules.some(rule => triggerIndex(rule.trigger) < 0)
     readonly property bool _missingArea: _rules.some(rule => rule.area_id && !areaForRule(rule))
@@ -52,13 +53,15 @@ ColumnLayout {
         if (action.type === "wait")
             return qsTr("Wait %1 s").arg(action.duration_s)
         if (action.type === "observe")
-            return qsTr("Observe for %1 s").arg(action.duration_s)
+            return qsTr("Loiter here for %1 s").arg(action.duration_s)
         if (action.type === "mark_sighting")
             return qsTr("Mark sighting")
         if (action.type === "capture_image")
             return qsTr("Capture image")
         if (action.type === "command") {
             const command = _commands.find(candidate => candidate.id === action.command_id)
+            if (command && command.id === _headingCommandId)
+                return qsTr("Turn to %1°").arg(action.heading_deg ?? 0)
             return command?.label || qsTr("Unavailable command · %1").arg(action.command_id)
         }
         return action.text ? qsTr("Show “%1”").arg(action.text) : qsTr("Show message")
@@ -380,7 +383,7 @@ ColumnLayout {
                 && selection >= 0 && areaSelection >= 0 && steps.count > 0
 
             function appendStep() {
-                steps.append({ actionType: "notify", message: "", seconds: "5", commandId: "" })
+                steps.append({ actionType: "notify", message: "", seconds: "5", commandId: "", heading: "" })
             }
 
             function isSelectedClass(choice) {
@@ -395,7 +398,8 @@ ColumnLayout {
                 steps.clear()
                 for (const action of actions) {
                     steps.append({ actionType: action.type, message: action.text || "",
-                                   seconds: String(action.duration_s || 5), commandId: action.command_id || "" })
+                                   seconds: String(action.duration_s || 5), commandId: action.command_id || "",
+                                   heading: String(action.heading_deg ?? "") })
                 }
             }
 
@@ -406,7 +410,10 @@ ColumnLayout {
                     if (step.actionType === "wait" || step.actionType === "observe") {
                         actions.push({ type: step.actionType, duration_s: Number(step.seconds) })
                     } else if (step.actionType === "command") {
-                        actions.push({ type: "command", command_id: step.commandId })
+                        const command = { type: "command", command_id: step.commandId }
+                        if (step.commandId === root._headingCommandId && step.heading !== "")
+                            command.heading_deg = Number(step.heading)
+                        actions.push(command)
                     } else if (step.actionType === "notify") {
                         actions.push({ type: "notify", text: step.message })
                     } else {
@@ -422,7 +429,7 @@ ColumnLayout {
                     options.push({ kind: "wait", label: qsTr("Wait at waypoint"), commandId: "" })
                 const observations = [{ kind: "mark_sighting", label: qsTr("Mark sighting"), commandId: "" },
                     { kind: "capture_image", label: qsTr("Capture image"), commandId: "" },
-                    { kind: "observe", label: qsTr("Observe for a set time"), commandId: "" }]
+                    { kind: "observe", label: qsTr("Loiter here"), commandId: "" }]
                 const canAddObservations = !root.editor.fresh || root.editor.observationActionsAvailable
                 for (const observation of observations) {
                     if (canAddObservations || observation.kind === currentAction)
@@ -662,6 +669,7 @@ ColumnLayout {
                         required property string message
                         required property string seconds
                         required property string commandId
+                        required property string heading
                         readonly property var actionChoices: dialog.actionChoices(actionType)
                         readonly property int actionSelection: actionChoices.findIndex(choice =>
                             choice.kind === actionType && choice.commandId === commandId)
@@ -686,7 +694,9 @@ ColumnLayout {
                                     const choice = stepRow.actionChoices[index]
                                     if (choice)
                                         steps.set(stepRow.index, { actionType: choice.kind,
-                                                                   commandId: choice.commandId })
+                                                                   commandId: choice.commandId,
+                                                                   heading: choice.commandId === stepRow.commandId
+                                                                     ? stepRow.heading : "" })
                                 }
                             }
 
@@ -732,6 +742,22 @@ ColumnLayout {
                             }
 
                             QGCLabel { text: qsTr("seconds (1–60)") }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: stepRow.actionType === "command" && stepRow.commandId === root._headingCommandId
+
+                            QGCTextField {
+                                Layout.fillWidth: true
+                                Accessible.name: qsTr("Step %1 heading in degrees").arg(stepRow.index + 1)
+                                placeholderText: qsTr("0 (north)")
+                                text: stepRow.heading
+                                validator: IntValidator { bottom: 0; top: 359; locale: "C" }
+                                onTextEdited: steps.setProperty(stepRow.index, "heading", text)
+                            }
+
+                            QGCLabel { text: qsTr("° from north") }
                         }
 
                         QGCLabel {

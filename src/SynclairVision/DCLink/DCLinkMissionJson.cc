@@ -58,11 +58,16 @@ bool validText(const QString& message, int limit)
 bool supportsAction(const QJsonObject& action)
 {
     const QString type = action.value(QStringLiteral("type")).toString();
+    if (type == QStringLiteral("command")) {
+        QJsonObject fields = action;
+        if (fields.value(QStringLiteral("command_id")).toString() == TURN_TO_HEADING) {
+            fields.remove(QStringLiteral("heading_deg"));
+        }
+        return hasKeys(fields, {QStringLiteral("type"), QStringLiteral("command_id")});
+    }
     return (type == QStringLiteral("notify") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("text")})) ||
            ((type == QStringLiteral("wait") || type == QStringLiteral("observe")) &&
             hasKeys(action, {QStringLiteral("type"), QStringLiteral("duration_s")})) ||
-           (type == QStringLiteral("command") &&
-            hasKeys(action, {QStringLiteral("type"), QStringLiteral("command_id")})) ||
            (isObservationAction(type) && type != QStringLiteral("observe") &&
             hasKeys(action, {QStringLiteral("type")}));
 }
@@ -321,6 +326,10 @@ QString validateActions(const QJsonArray& actions, bool arrival)
             if (!validCommandId(action.value(QStringLiteral("command_id")).toString())) {
                 return QObject::tr("Choose a valid mission command.");
             }
+            const QJsonValue heading = action.value(QStringLiteral("heading_deg"));
+            if (!heading.isUndefined() && !validInteger(heading, 0, 359)) {
+                return QObject::tr("Enter a whole heading from 0 to 359 degrees, or leave it blank for north.");
+            }
         } else if (type == QStringLiteral("wait") || type == QStringLiteral("observe")) {
             if (type == QStringLiteral("wait") && !arrival) {
                 return QObject::tr("Wait steps can only be used at waypoint arrivals.");
@@ -567,7 +576,7 @@ QString validateMission(const QJsonObject& mission)
         }
     }
     if (totalWait > 300) {
-        return QObject::tr("Wait and timed observation steps together may total at most 300 seconds.");
+        return QObject::tr("Wait and loiter steps together may total at most 300 seconds.");
     }
     if (QJsonDocument(mission).toJson(QJsonDocument::Compact).size() > 262144) {
         return QObject::tr("The mission exceeds the DCLink document size limit.");

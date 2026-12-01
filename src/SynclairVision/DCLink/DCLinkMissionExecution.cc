@@ -107,7 +107,7 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
         return Editor::tr("Aircraft position is outside the limits for the mission command.");
     }
     if (reason == QStringLiteral("mission_observation_timeout")) {
-        return Editor::tr("The aircraft did not settle for observation in time.");
+        return Editor::tr("The aircraft did not settle for loiter in time.");
     }
     if (reason == QStringLiteral("mission_observation_position_out_of_bounds")) {
         return Editor::tr("Aircraft position is outside the limits for observation.");
@@ -192,8 +192,8 @@ QVariantMap observationEntry(const QJsonObject& event)
         title = Editor::tr("Image saved");
         reason = event.value(QStringLiteral("image_name")).toString();
     } else if (type == QStringLiteral("observe")) {
-        title = Editor::tr("Observation finished");
-        reason = Editor::tr("%1 s observed").arg(event.value(QStringLiteral("duration_s")).toInt());
+        title = Editor::tr("Loiter complete");
+        reason = Editor::tr("%1 s held").arg(event.value(QStringLiteral("duration_s")).toInt());
     } else {
         title = Editor::tr("Sighting marked");
         reason = Editor::tr("%1 m relative to Home").arg(event.value(QStringLiteral("altitude_m")).toDouble(),
@@ -493,7 +493,7 @@ QString DCLinkMissionEditor::runText() const
                 details = tr("Waiting · %1 s · %2").arg(remaining.toInt()).arg(details);
             } else if (type == QStringLiteral("observe") &&
                        integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS + 10)) {
-                details = tr("Observing · %1 s · %2").arg(remaining.toInt()).arg(details);
+                details = tr("Loitering · %1 s · %2").arg(remaining.toInt()).arg(details);
             } else if (type == QStringLiteral("mark_sighting") && integral(remaining, 0, 3)) {
                 details = tr("Marking sighting · %1").arg(details);
             } else if (type == QStringLiteral("capture_image") && integral(remaining, 0, 8)) {
@@ -509,6 +509,10 @@ QString DCLinkMissionEditor::runText() const
                             label = command.value(QStringLiteral("label")).toString();
                             break;
                         }
+                    }
+                    const QJsonValue heading = event.value(QStringLiteral("heading_deg"));
+                    if (id == DCLinkMissionJson::TURN_TO_HEADING && integral(heading, 0, 359)) {
+                        label = tr("Turning to %1°").arg(heading.toInt());
                     }
                     details = tr("%1 · %2 s · %3").arg(label).arg(remaining.toInt()).arg(details);
                 }

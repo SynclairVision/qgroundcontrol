@@ -212,7 +212,7 @@ requires a new operator confirmation.
     steps are still present. Try copying a wait to a leg rule and confirm the
     editor explains that the behavior requires a waypoint.
 15. With a DCLink build that supports observation actions, create a rule with
-    **Mark sighting**, **Capture image**, then **Observe for a set time**. Set
+    **Mark sighting**, **Capture image**, then **Loiter here**. Set
     the duration to 10 seconds. Save the mission and start it in SITL with a
     working onboard DigiView stream or a local test stream. Check the
     aircraft position on the Fly map. Open **Run history**, select **Update
@@ -389,11 +389,11 @@ Wait steps are available at waypoint arrivals. Use the arrow buttons to reorder
 steps. Rules that share a trigger use the order shown in the card list.
 
 For observation at a waypoint or along a leg, add **Mark sighting**, **Capture
-image**, or **Observe for a set time**. Mark sighting records the aircraft
+image**, or **Loiter here**. Mark sighting records the aircraft
 location when the step runs. The latest sighting for the selected aircraft and
 run appears on the Fly map. Capture image saves a JPEG from the onboard DigiView
-feed. Timed observation settles the aircraft at its current position and holds
-for 1–60 seconds, then continues. Wait and timed observation steps share the
+feed. Loiter here settles the aircraft at its current position and holds
+for 1–60 seconds, then continues. Wait and loiter steps share the
 mission's 300-second duration limit.
 
 Flight status shows the current observation step. **Run history** shows recent
@@ -409,8 +409,10 @@ replaces the rule's steps, and you can edit the copy before applying the rule.
 Each saved mission revision keeps its own steps when a behavior is removed.
 
 Refresh the DCLink mission library to load the compatible command choices.
-**Face north** is available at waypoint and leg triggers. DCLink pauses at
-the current position, turns to north, then continues the steps and the route.
+**Turn to heading** is available at waypoint and leg triggers. Enter a whole
+heading from 0 to 359 degrees clockwise from north. Leave it blank for north
+or choose **Face north**. DCLink holds the current position during the turn,
+then continues the steps and the route.
 Fly View shows the command and its remaining time budget of up to 20 seconds.
 **Cancel run** ends the mission and requests Hold while a command is active.
 A command timeout or failure also requests Hold. If a saved step is unavailable

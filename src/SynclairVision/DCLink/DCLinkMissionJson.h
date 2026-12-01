@@ -16,6 +16,7 @@ inline constexpr int MAX_AREAS = 8;
 inline constexpr int MAX_AREA_VERTICES = 32;
 inline constexpr int MAX_COMMAND_STEP_SECONDS = 20;
 inline constexpr int MAX_TIMED_STEP_SECONDS = 60;
+inline constexpr QLatin1StringView TURN_TO_HEADING{"copter/rotate_heading"};
 bool uniqueObjectKeys(const QByteArray& json);
 bool parseObject(const QByteArray& json, QJsonObject& object, QString& error);
 QString validateMission(const QJsonObject& mission);
