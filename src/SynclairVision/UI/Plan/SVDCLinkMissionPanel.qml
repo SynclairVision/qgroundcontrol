@@ -207,9 +207,10 @@ Rectangle {
 
                     Layout.fillWidth: true
                     currentIndex: root.entryIndex()
-                    displayText: currentIndex < 0 ? qsTr("Choose a mission…") : currentText
+                    alternateText: currentIndex < 0 ? qsTr("Choose a mission…") : ""
                     enabled: !root.editor.busy
                     model: root.editor.entries
+                    plainText: true
                     textRole: "label"
 
                     onActivated: index => {
@@ -354,7 +355,7 @@ Rectangle {
                     text: qsTr("I have reviewed the library…")
 
                     onClicked: root.confirm(qsTr("Review unconfirmed change"),
-                        qsTr("Confirm you checked the refreshed library. The previous change may already exist."),
+                        qsTr("Confirm you checked the shared library for the result of the previous change."),
                         function() { root.editor.acknowledgeReview() })
                 }
             }
@@ -647,12 +648,14 @@ Rectangle {
                 text: _shared ? qsTr("Delete…") : qsTr("Discard…")
 
                 onClicked: {
-                    const name = root.editor.mission.name
+                    const name = root.editor.missionNameForDeletion
                     const entry = root.editor.currentEntry
                     const revision = root.editor.revision
                     const shared = _shared
-                    const message = shared ? qsTr("Delete “%1” from the shared mission library?").arg(name)
-                                           : qsTr("Discard “%1” and its unsaved edits?").arg(name)
+                    let message = shared ? qsTr("Delete “%1” from the shared mission library?").arg(name)
+                                         : qsTr("Discard “%1” and its unsaved edits?").arg(name)
+                    if (shared && root.editor.dirty)
+                        message += "\n" + qsTr("This also discards your unsaved edits.")
                     root.confirm(shared ? qsTr("Delete mission") : qsTr("Discard mission"), message,
                         function() { root.editor.deleteMission(entry, revision) })
                 }
@@ -706,6 +709,7 @@ Rectangle {
 
             QGCLabel {
                 text: confirmDialog.message
+                textFormat: Text.PlainText
                 width: Math.min(ScreenTools.defaultFontPixelWidth * 55, confirmDialog.maxContentAvailableWidth)
                 wrapMode: Text.WordWrap
             }

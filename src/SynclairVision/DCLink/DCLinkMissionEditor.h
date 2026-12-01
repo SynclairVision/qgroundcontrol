@@ -42,6 +42,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(bool canEdit READ canEdit NOTIFY changed)
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
     Q_PROPERTY(bool canDelete READ canDelete NOTIFY changed)
+    Q_PROPERTY(QString missionNameForDeletion READ missionNameForDeletion NOTIFY changed)
     Q_PROPERTY(bool fresh READ fresh NOTIFY changed)
     Q_PROPERTY(bool destinationMatches READ destinationMatches NOTIFY changed)
     Q_PROPERTY(bool conflict READ conflict NOTIFY changed)
@@ -103,6 +104,7 @@ public:
     bool canEdit() const;
     bool canSave() const;
     bool canDelete() const;
+    QString missionNameForDeletion() const;
     bool fresh() const;
     bool destinationMatches() const;
 

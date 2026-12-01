@@ -189,8 +189,14 @@ bool DCLinkMissionEditor::canSave() const
 bool DCLinkMissionEditor::canDelete() const
 {
     return hasDraft() && !busy() && !reviewRequired() && _storageError.isEmpty() &&
-           (missionId().isEmpty() || (fresh() && destinationMatches() &&
-                                     _supportsOperation(QStringLiteral("missions.delete"))));
+           (missionId().isEmpty() || (fresh() && _draft().value(QStringLiteral("endpoint")).toMap() == _endpoint() &&
+                                      _supportsOperation(QStringLiteral("missions.delete"))));
+}
+
+QString DCLinkMissionEditor::missionNameForDeletion() const
+{
+    const QVariantMap document = missionId().isEmpty() ? mission() : _draft().value(QStringLiteral("base")).toMap();
+    return document.value(QStringLiteral("name")).toString();
 }
 
 bool DCLinkMissionEditor::observationActionsAvailable() const
@@ -931,15 +937,12 @@ void DCLinkMissionEditor::deleteMission(const QString& entry, quint32 savedRevis
     if (id.isEmpty()) {
         _drafts.remove(_draftId);
         _resetSelection();
-    } else if (_reviewedCatalog && _catalogEndpoint == _endpoint() && !_catalogContainsMission(id)) {
-        _removeMissionCopies(id, _endpoint());
-    } else {
-        _mutate(QStringLiteral("missions.delete"),
-                {{QStringLiteral("mission_id"), id}, {QStringLiteral("expected_revision"), savedRevision}});
+        _persist();
+        emit changed();
         return;
     }
-    _persist();
-    emit changed();
+    _mutate(QStringLiteral("missions.delete"),
+            {{QStringLiteral("mission_id"), id}, {QStringLiteral("expected_revision"), savedRevision}});
 }
 
 bool DCLinkMissionEditor::canRetry() const
@@ -1075,6 +1078,11 @@ void DCLinkMissionEditor::_resetSelection()
 
 void DCLinkMissionEditor::_removeMissionCopies(const QString& id, const QVariantMap& endpoint)
 {
+    if (_catalogEndpoint == endpoint && _catalog.removeIf([&](const QVariant& item) {
+            return item.toMap().value(QStringLiteral("mission_id")).toString() == id;
+        }) > 0) {
+        emit catalogChanged();
+    }
     for (auto it = _drafts.begin(); it != _drafts.end();) {
         if (it.value().value(QStringLiteral("mission_id")).toString() != id ||
             it.value().value(QStringLiteral("endpoint")).toMap() != endpoint) {
@@ -1179,7 +1187,9 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
         _finishBehaviorMutation(action, code, data);
         return;
     }
-    if (code != QStringLiteral("ok")) {
+    const bool missingDelete = purpose == QStringLiteral("mutation") && action == QStringLiteral("missions.delete") &&
+                               code == QStringLiteral("not_found");
+    if (code != QStringLiteral("ok") && !missingDelete) {
         if (purpose == QStringLiteral("list") && code == QStringLiteral("conflict") && _listRetries++ == 0) {
             _catalogPages.clear();
             _listCursors.clear();
@@ -1270,7 +1280,16 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
                                                         {QStringLiteral("mission"), mission()}});
         }
     } else if (purpose == QStringLiteral("mutation")) {
-        _applyMutation(data);
+        if (missingDelete) {
+            const QVariantMap payload = _pendingMutation.value(QStringLiteral("payload")).toMap();
+            _removeMissionCopies(payload.value(QStringLiteral("mission_id")).toString(),
+                                 _pendingMutation.value(QStringLiteral("endpoint")).toMap());
+            _pendingMutation.clear();
+            _conflict = false;
+            _persist();
+        } else {
+            _applyMutation(data);
+        }
         if (reviewRequired()) {
             emit changed();
             return;
