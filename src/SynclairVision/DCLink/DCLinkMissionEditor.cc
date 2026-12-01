@@ -192,10 +192,14 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
 {
     const QJsonObject mission = content.value(QStringLiteral("mission")).toObject();
     const QJsonObject& document = mission.isEmpty() ? content : mission;
+    const QStringList features = _client->capabilities().value(QStringLiteral("features")).toStringList();
     if (document.contains(QStringLiteral("settings")) &&
-        !_client->capabilities().value(QStringLiteral("features")).toStringList().contains(
-            QStringLiteral("mission_settings"))) {
+        !features.contains(QStringLiteral("mission_settings"))) {
         return tr("Update DCLink to save mission settings.");
+    }
+    if (document.contains(QStringLiteral("repeat_sections")) &&
+        !features.contains(QStringLiteral("mission_repeat_sections"))) {
+        return tr("Update DCLink to save repeat sections.");
     }
 
     QJsonArray actions = document.value(QStringLiteral("actions")).toArray();
@@ -511,6 +515,47 @@ void DCLinkMissionEditor::setSelectedWaypoint(int index)
 {
     _selectedWaypoint = index >= 0 && index < waypoints().size() ? index : -1;
     emit changed();
+}
+
+void DCLinkMissionEditor::setRepeatSection(int index, const QString& first, const QString& last, int passes)
+{
+    if (!canEdit() || !validId(first) || !validId(last) || first == last || passes < 2 || passes > 500) {
+        return;
+    }
+    QVariantMap content = mission();
+    QVariantList repeats = content.value(QStringLiteral("repeat_sections")).toList();
+    if (index < 0 || index > repeats.size()) {
+        return;
+    }
+    const QVariantMap section{{QStringLiteral("first_waypoint_id"), first},
+                              {QStringLiteral("last_waypoint_id"), last},
+                              {QStringLiteral("passes"), passes}};
+    if (index == repeats.size()) {
+        repeats.append(section);
+    } else {
+        repeats[index] = section;
+    }
+    content.insert(QStringLiteral("repeat_sections"), repeats);
+    _editMission(content);
+}
+
+void DCLinkMissionEditor::removeRepeatSection(int index)
+{
+    if (!canEdit()) {
+        return;
+    }
+    QVariantMap content = mission();
+    QVariantList repeats = content.value(QStringLiteral("repeat_sections")).toList();
+    if (index < 0 || index >= repeats.size()) {
+        return;
+    }
+    repeats.removeAt(index);
+    if (repeats.isEmpty()) {
+        content.remove(QStringLiteral("repeat_sections"));
+    } else {
+        content.insert(QStringLiteral("repeat_sections"), repeats);
+    }
+    _editMission(content);
 }
 
 void DCLinkMissionEditor::addWaypoint(double latitude, double longitude)

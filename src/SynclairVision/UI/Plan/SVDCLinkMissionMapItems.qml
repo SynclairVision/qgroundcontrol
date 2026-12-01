@@ -28,6 +28,20 @@ Item {
     readonly property var _areas: active && !_editor.readOnly ? _editor.areas.filter(area =>
         area.id !== editingAreaId && area.vertices.length >= 3) : []
     readonly property var _corners: active ? areaOutline : []
+    readonly property var _repeatPaths: {
+        const paths = []
+        if (active && !_editor.readOnly) {
+            for (const section of _editor.mission.repeat_sections || []) {
+                const first = _points.findIndex(point => point.id === section.first_waypoint_id)
+                const last = _points.findIndex(point => point.id === section.last_waypoint_id)
+                if (first < 0 || last <= first)
+                    continue
+                paths.push({ returning: false, points: coordinates(_points.slice(first, last + 1)) })
+                paths.push({ returning: true, points: coordinates([_points[last], _points[first]]) })
+            }
+        }
+        return paths
+    }
     readonly property var _rulePath: active ? coordinates(ruleFocus?.points || []) : []
     readonly property var _rulePoint: {
         if (_rulePath.length === 0 || ruleFocus.percent === null)
@@ -125,6 +139,22 @@ Item {
             visible: root.active && root._editor.selectedWaypoint >= 0
             z: QGroundControl.zOrderWaypointLines
         }
+    }
+
+    Instantiator {
+        model: root._repeatPaths
+
+        delegate: MapPolyline {
+            required property var modelData
+
+            line.color: modelData.returning ? palette.windowText : palette.buttonHighlight
+            line.width: ScreenTools.defaultFontPixelWidth * (modelData.returning ? 0.22 : 0.65)
+            path: modelData.points
+            z: QGroundControl.zOrderWaypointLines + (modelData.returning ? 0.2 : 0.1)
+        }
+
+        onObjectAdded: (index, item) => root.mapControl.addMapItem(item)
+        onObjectRemoved: (index, item) => root.mapControl.removeMapItem(item)
     }
 
     Component {

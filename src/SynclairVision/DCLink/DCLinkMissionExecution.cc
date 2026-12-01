@@ -157,20 +157,24 @@ bool validObservation(const QJsonObject& event)
     const QJsonValue latitude = event.value(QStringLiteral("latitude_deg"));
     const QJsonValue longitude = event.value(QStringLiteral("longitude_deg"));
     const QJsonValue altitude = event.value(QStringLiteral("altitude_m"));
+    const QJsonValue visit = event.value(QStringLiteral("visit_number"));
     if (!DCLinkMissionJson::isObservationAction(type) || !validUuid(ruleId.toVariant()) ||
         !integral(actionIndex, 1, DCLinkMissionJson::MAX_RULE_ACTIONS) ||
         !integral(event.value(QStringLiteral("elapsed_s")), 0, 4294967295.0) ||
         !latitude.isDouble() || !longitude.isDouble() || !altitude.isDouble() ||
         !std::isfinite(latitude.toDouble()) || std::abs(latitude.toDouble()) > 90 ||
         !std::isfinite(longitude.toDouble()) || std::abs(longitude.toDouble()) > 180 ||
-        !std::isfinite(altitude.toDouble())) {
+        !std::isfinite(altitude.toDouble()) || (!visit.isUndefined() && !integral(visit, 1, 1000))) {
         return false;
     }
 
     if (type == QStringLiteral("observe")) {
         return integral(event.value(QStringLiteral("duration_s")), 1, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS);
     }
-    const QString prefix = QStringLiteral("%1-%2").arg(ruleId.toString()).arg(actionIndex.toInt());
+    QString prefix = QStringLiteral("%1-%2").arg(ruleId.toString()).arg(actionIndex.toInt());
+    if (!visit.isUndefined()) {
+        prefix += QStringLiteral("-v%1").arg(visit.toInt());
+    }
     if (type == QStringLiteral("capture_image")) {
         return event.value(QStringLiteral("image_name")) == prefix + QStringLiteral(".jpg");
     }
@@ -314,6 +318,27 @@ bool validRun(const QVariantMap& run)
     const QJsonValue count = json.value(QStringLiteral("waypoint_count"));
     const QJsonValue reached = json.value(QStringLiteral("waypoints_reached"));
     const QJsonValue waypoint = json.value(QStringLiteral("waypoint_id"));
+    const QJsonValue routeCount = json.value(QStringLiteral("route_waypoint_count"));
+    const QJsonValue routeNumber = json.value(QStringLiteral("route_waypoint_number"));
+    const QJsonValue repeatValue = json.value(QStringLiteral("repeat"));
+    if (routeCount.isUndefined() && (!routeNumber.isUndefined() || !repeatValue.isUndefined())) {
+        return false;
+    }
+    if (!routeCount.isUndefined() && (!integral(routeCount, 2, count.toDouble() - 1) ||
+        (reached == count ? !routeNumber.isUndefined() : !integral(routeNumber, 1, routeCount.toDouble())))) {
+        return false;
+    }
+    if (!repeatValue.isUndefined()) {
+        const QJsonObject repeat = repeatValue.toObject();
+        const QJsonValue first = repeat.value(QStringLiteral("first_waypoint"));
+        const QJsonValue last = repeat.value(QStringLiteral("last_waypoint"));
+        const QJsonValue passes = repeat.value(QStringLiteral("passes"));
+        if (!routeNumber.isDouble() || !integral(first, 1, routeNumber.toDouble()) ||
+            !integral(last, first.toDouble() + 1, routeCount.toDouble()) || last.toDouble() < routeNumber.toDouble() ||
+            !integral(passes, 2, 500) || !integral(repeat.value(QStringLiteral("pass")), 1, passes.toDouble())) {
+            return false;
+        }
+    }
     return validUuid(run.value(QStringLiteral("run_id"))) && validUuid(run.value(QStringLiteral("start_request_id"))) &&
            validUuid(run.value(QStringLiteral("mission_id"))) &&
            integral(json.value(QStringLiteral("revision")), 1, 4294967295.0) &&
@@ -483,7 +508,18 @@ QString DCLinkMissionEditor::runText() const
     if (state == QStringLiteral("queued") || state == QStringLiteral("starting")) {
         details = tr("Starting");
     } else if (state == QStringLiteral("running")) {
-        details = tr("Waypoint %1/%2").arg(reached + 1).arg(count);
+        const int routeNumber = _run.value(QStringLiteral("route_waypoint_number"), reached + 1).toInt();
+        const int routeCount = _run.value(QStringLiteral("route_waypoint_count"), count).toInt();
+        details = tr("Waypoint %1/%2").arg(routeNumber).arg(routeCount);
+        const QVariantMap repeat = _run.value(QStringLiteral("repeat")).toMap();
+        if (!repeat.isEmpty()) {
+            details = tr("%1 · repeat %2–%3 · pass %4/%5")
+                          .arg(details)
+                          .arg(repeat.value(QStringLiteral("first_waypoint")).toInt())
+                          .arg(repeat.value(QStringLiteral("last_waypoint")).toInt())
+                          .arg(repeat.value(QStringLiteral("pass")).toInt())
+                          .arg(repeat.value(QStringLiteral("passes")).toInt());
+        }
         const QJsonObject event = QJsonObject::fromVariantMap(_run.value(QStringLiteral("rule_event")).toMap());
         const QJsonValue type = event.value(QStringLiteral("type"));
         const QJsonValue remaining = event.value(QStringLiteral("remaining_s"));
@@ -709,16 +745,19 @@ void DCLinkMissionEditor::_receiveRunHistory(const QVariantMap& result)
     const QJsonValue omitted = data.value(QStringLiteral("omitted"));
     const QJsonValue observationsValue = data.value(QStringLiteral("observations"));
     const QJsonArray observations = observationsValue.toArray();
+    const int visitCount = _run.value(QStringLiteral("waypoint_count")).toInt();
+    const bool repeats = _run.contains(QStringLiteral("route_waypoint_count"));
+    const int waypointCount = _run.value(QStringLiteral("route_waypoint_count"), visitCount).toInt();
+    const int decisionLimit = DCLinkMissionJson::MAX_RULES * (repeats ? visitCount : 1);
     bool valid = result.value(QStringLiteral("result")) == QStringLiteral("ok") &&
                  data.value(QStringLiteral("run_id")) == _runHistoryFor && eventsValue.isArray() &&
                  events.size() <= MAX_HISTORY_EVENTS &&
                  (observationsValue.isUndefined() ||
                   (observationsValue.isArray() && observations.size() <= MAX_HISTORY_EVENTS)) &&
-                 integral(omitted, 0, DCLinkMissionJson::MAX_RULES - events.size());
+                 integral(omitted, 0, decisionLimit - events.size());
     QVariantList history;
     QSet<int> ruleNumbers;
     double lastElapsed = -1;
-    const int waypointCount = _run.value(QStringLiteral("waypoint_count")).toInt();
     for (const QJsonValue& value : events) {
         if (!valid) {
             break;
@@ -727,7 +766,7 @@ void DCLinkMissionEditor::_receiveRunHistory(const QVariantMap& result)
         const QVariantMap entry = historyEntry(event, waypointCount);
         const int ruleNumber = event.value(QStringLiteral("rule_number")).toInt();
         const double elapsed = event.value(QStringLiteral("elapsed_s")).toDouble();
-        valid = !entry.isEmpty() && !ruleNumbers.contains(ruleNumber) && elapsed >= lastElapsed;
+        valid = !entry.isEmpty() && (repeats || !ruleNumbers.contains(ruleNumber)) && elapsed >= lastElapsed;
         ruleNumbers.insert(ruleNumber);
         lastElapsed = elapsed;
         history.prepend(entry);

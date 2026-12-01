@@ -1,5 +1,6 @@
 #include "DCLinkMissionJson.h"
 
+#include <QtCore/QHash>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QPointF>
@@ -234,6 +235,7 @@ QString unsupportedMission(const QJsonObject& mission)
     const QStringList keys = mission.keys();
     QSet<QString> fields(keys.begin(), keys.end());
     fields.remove(QStringLiteral("settings"));
+    fields.remove(QStringLiteral("repeat_sections"));
     if (fields != required ||
         !mission.value(QStringLiteral("schema_version")).isDouble() ||
         mission.value(QStringLiteral("schema_version")).toDouble() != SCHEMA_VERSION ||
@@ -247,6 +249,10 @@ QString unsupportedMission(const QJsonObject& mission)
         if (!hasKeys(settings, {key}) || !validInteger(settings.value(key), 0, std::numeric_limits<int>::max())) {
             return QObject::tr("This mission contains unsupported settings. Read only.");
         }
+    }
+    if (mission.contains(QStringLiteral("repeat_sections")) &&
+        !mission.value(QStringLiteral("repeat_sections")).isArray()) {
+        return QObject::tr("This mission contains unsupported repeat sections. Read only.");
     }
     for (const auto& rule : mission.value(QStringLiteral("rules")).toArray()) {
         if (!supportsRule(rule.toObject())) {
@@ -510,7 +516,7 @@ QString validateMission(const QJsonObject& mission)
     const QSet<QString> waypointKeys{QStringLiteral("id"), QStringLiteral("latitude_deg"),
                                      QStringLiteral("longitude_deg"), QStringLiteral("altitude_m"),
                                      QStringLiteral("acceptance_radius_m")};
-    QSet<QString> ids;
+    QHash<QString, int> waypointIndices;
     int index = 0;
     for (const QJsonValue point : route.toArray()) {
         ++index;
@@ -520,10 +526,10 @@ QString validateMission(const QJsonObject& mission)
         const QUuid uuid(id);
         if (!point.isObject() || QSet<QString>(fields.begin(), fields.end()) != waypointKeys ||
             uuid.version() != QUuid::Random || uuid.variant() != QUuid::DCE ||
-            uuid.toString(QUuid::WithoutBraces) != id || ids.contains(id)) {
+            uuid.toString(QUuid::WithoutBraces) != id || waypointIndices.contains(id)) {
             return QObject::tr("Waypoint %1 has unsupported fields or an invalid or repeated identity.").arg(index);
         }
-        ids.insert(id);
+        waypointIndices.insert(id, index - 1);
         for (const QString& field : {QStringLiteral("latitude_deg"), QStringLiteral("longitude_deg"),
                                      QStringLiteral("altitude_m"), QStringLiteral("acceptance_radius_m")}) {
             const QJsonValue value = waypoint.value(field);
@@ -535,6 +541,41 @@ QString validateMission(const QJsonObject& mission)
             std::abs(waypoint.value(QStringLiteral("longitude_deg")).toDouble()) > 180 ||
             waypoint.value(QStringLiteral("acceptance_radius_m")).toDouble() <= 0) {
             return QObject::tr("Waypoint %1 requires valid coordinates and a positive acceptance radius.").arg(index);
+        }
+    }
+    const QJsonArray repeats = mission.value(QStringLiteral("repeat_sections")).toArray();
+    if (repeats.size() > 500) {
+        return QObject::tr("A mission can contain at most 500 repeat sections.");
+    }
+    QList<int> waypointPasses(index, 1);
+    QList<int> legPasses(index, 1);
+    int totalVisits = index;
+    for (const auto& value : repeats) {
+        const QJsonObject repeat = value.toObject();
+        const QString firstKey = QStringLiteral("first_waypoint_id");
+        const QString lastKey = QStringLiteral("last_waypoint_id");
+        const QString passesKey = QStringLiteral("passes");
+        if (!hasKeys(repeat, {firstKey, lastKey, passesKey}) || !validInteger(repeat.value(passesKey), 2, 500)) {
+            return QObject::tr("Choose two waypoints and enter 2–500 passes for each repeat section.");
+        }
+        const int first = waypointIndices.value(repeat.value(firstKey).toString(), -1);
+        const int last = waypointIndices.value(repeat.value(lastKey).toString(), -1);
+        if (first < 0 || first >= last) {
+            return QObject::tr("Choose two waypoints in route order for each repeat section.");
+        }
+        const int passes = repeat.value(passesKey).toInt();
+        for (int i = first; i <= last; ++i) {
+            if (waypointPasses[i] != 1) {
+                return QObject::tr("Repeat sections cannot overlap or share an endpoint.");
+            }
+            waypointPasses[i] = passes;
+            if (i < last) {
+                legPasses[i] = passes;
+            }
+        }
+        totalVisits += (last - first + 1) * (passes - 1);
+        if (totalVisits > 1000) {
+            return QObject::tr("A route can have at most 1000 waypoint visits including repeats.");
         }
     }
     const QJsonArray areas = mission.value(QStringLiteral("areas")).toArray();
@@ -571,12 +612,18 @@ QString validateMission(const QJsonObject& mission)
             return QObject::tr("Rule %1 has a repeated identity.").arg(i + 1);
         }
         ruleIds.insert(id);
+        const QJsonObject trigger = rule.value(QStringLiteral("trigger")).toObject();
+        const bool arrival = trigger.value(QStringLiteral("type")) == QStringLiteral("waypoint_reached");
+        const QString anchor = trigger.value(arrival ? QStringLiteral("waypoint_id")
+                                                    : QStringLiteral("from_waypoint_id")).toString();
+        const int anchorIndex = waypointIndices.value(anchor, -1);
+        const int passes = arrival ? waypointPasses.value(anchorIndex, 1) : legPasses.value(anchorIndex, 1);
         for (const auto& action : rule.value(QStringLiteral("actions")).toArray()) {
-            totalWait += action.toObject().value(QStringLiteral("duration_s")).toInt();
+            totalWait += passes * action.toObject().value(QStringLiteral("duration_s")).toInt();
         }
     }
     if (totalWait > 300) {
-        return QObject::tr("Wait and loiter steps together may total at most 300 seconds.");
+        return QObject::tr("Wait and loiter steps, including repeat passes, may total at most 300 seconds.");
     }
     if (QJsonDocument(mission).toJson(QJsonDocument::Compact).size() > 262144) {
         return QObject::tr("The mission exceeds the DCLink document size limit.");

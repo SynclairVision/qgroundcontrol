@@ -150,6 +150,8 @@ public:
     Q_INVOKABLE void setWaypointCoordinate(int index, double latitude, double longitude);
     Q_INVOKABLE void moveWaypoint(int from, int to);
     Q_INVOKABLE void removeWaypoint(int index);
+    Q_INVOKABLE void setRepeatSection(int index, const QString& first, const QString& last, int passes);
+    Q_INVOKABLE void removeRepeatSection(int index);
     Q_INVOKABLE QString applyArea(const QString& id, const QString& name, const QVariantList& vertices,
                                   const QString& advisory);
     Q_INVOKABLE void removeArea(const QString& id);

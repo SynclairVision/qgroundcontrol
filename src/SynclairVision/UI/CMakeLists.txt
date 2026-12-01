@@ -35,6 +35,7 @@ qt_add_qml_module(SynclairVisionUIModule
         Plan/SVDCLinkMissionField.qml
         Plan/SVDCLinkMissionMapItems.qml
         Plan/SVDCLinkMissionPanel.qml
+        Plan/SVDCLinkMissionRepeats.qml
         Plan/SVDCLinkMissionRules.qml
         Flyview/SVDCLinkButton.qml
         Flyview/SVDCLinkMissionPopup.qml

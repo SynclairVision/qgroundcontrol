@@ -422,6 +422,14 @@ Rectangle {
                 }
             }
 
+            SVDCLinkMissionRepeats {
+                id: missionRepeats
+
+                Layout.fillWidth: true
+                visible: root.editor.hasDraft && !root.editor.readOnly
+                editor: root.editor
+            }
+
             SVDCLinkMissionAreas {
                 id: missionAreas
 
@@ -629,7 +637,7 @@ Rectangle {
         QGCButton {
             Layout.fillWidth: true
             enabled: root.editor.canSave && root._numericValid && (!root._settingsExpanded || areaGpsAge.valid)
-                     && !missionAreas.editing
+                     && !missionAreas.editing && !missionRepeats.editing
             text: root.editor.busy ? qsTr("Working…") : qsTr("Save to DCLink")
             visible: root.editor.hasDraft
 

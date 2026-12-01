@@ -479,6 +479,23 @@ bash src/tools/sitl/run_qgc_mission.sh /path/to/px4-sitl /path/to/SynclairQGC
    the switch from Offboard to Position. Reopen **DCLink Mission** to verify
    the stopped status. [PX4 joystick configuration](https://docs.px4.io/v1.18/en/config/joystick)
 
+## Repeat waypoint sections
+
+In **Repeat sections**, choose **Add repeat section**, pick the first and last
+waypoint, and enter **Total passes**. The first traversal counts as one.
+Select **Apply**, then **Save to DCLink**. The map highlights the range and the
+direct return leg from its last waypoint to its first.
+
+For example, set waypoints 5–9 to five total passes. DCLink flies 1–4, then
+5–9 five times, then continues with 10–11. Waypoint and forward-leg rules
+inside the range are eligible again on every pass. The return leg has no leg
+rules. **DCLink Mission** in Fly View shows the range and current pass.
+Use **Cancel run** to hand control to Hold during any pass or return leg.
+
+Sections can be adjacent. Give each section its own endpoints and keep the
+ranges separate. If an endpoint is removed or moved out of order, edit the
+section before saving.
+
 ## Behavior areas
 
 In **Areas**, choose **Draw area on map**. Tap at least three corners in order,
