@@ -188,10 +188,16 @@ bool DCLinkMissionEditor::observationActionsAvailable() const
                           .contains(QStringLiteral("mission_observation_actions"));
 }
 
-QString DCLinkMissionEditor::_stepSaveReason(const QJsonObject& content) const
+QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) const
 {
     const QJsonObject mission = content.value(QStringLiteral("mission")).toObject();
     const QJsonObject& document = mission.isEmpty() ? content : mission;
+    if (document.contains(QStringLiteral("settings")) &&
+        !_client->capabilities().value(QStringLiteral("features")).toStringList().contains(
+            QStringLiteral("mission_settings"))) {
+        return tr("Update DCLink to save mission settings.");
+    }
+
     QJsonArray actions = document.value(QStringLiteral("actions")).toArray();
     for (const QJsonValue& rule : document.value(QStringLiteral("rules")).toArray()) {
         for (const QJsonValue& action : rule.toObject().value(QStringLiteral("actions")).toArray()) {
@@ -294,9 +300,9 @@ QString DCLinkMissionEditor::saveReason() const
     if (!destinationMatches()) {
         return tr("This draft belongs to another DCLink. Return to it, or make a copy for this destination.");
     }
-    const QString stepReason = _stepSaveReason(content);
-    if (!stepReason.isEmpty()) {
-        return stepReason;
+    const QString featureReason = _featureSaveReason(content);
+    if (!featureReason.isEmpty()) {
+        return featureReason;
     }
     if (conflict()) {
         return tr("The saved mission changed. Reload it or make a copy to preserve your edits.");
@@ -479,6 +485,28 @@ void DCLinkMissionEditor::setName(const QString& name)
     }
 }
 
+void DCLinkMissionEditor::setAreaGpsMaxAge(int seconds)
+{
+    if (!canEdit() || seconds < 0) {
+        return;
+    }
+    QVariantMap content = mission();
+    QVariantMap settings = content.value(QStringLiteral("settings")).toMap();
+    if (seconds > 0) {
+        settings.insert(QStringLiteral("area_gps_max_age_s"), seconds);
+    } else {
+        settings.remove(QStringLiteral("area_gps_max_age_s"));
+    }
+    if (settings.isEmpty()) {
+        content.remove(QStringLiteral("settings"));
+    } else {
+        content.insert(QStringLiteral("settings"), settings);
+    }
+    if (content != mission()) {
+        _editMission(content);
+    }
+}
+
 void DCLinkMissionEditor::setSelectedWaypoint(int index)
 {
     _selectedWaypoint = index >= 0 && index < waypoints().size() ? index : -1;
@@ -618,9 +646,9 @@ void DCLinkMissionEditor::_listPage(const QString& cursor)
 
 void DCLinkMissionEditor::_mutate(const QString& action, const QVariantMap& payload)
 {
-    const QString stepReason = _stepSaveReason(QJsonObject::fromVariantMap(payload));
-    if (!stepReason.isEmpty()) {
-        _error = stepReason;
+    const QString featureReason = _featureSaveReason(QJsonObject::fromVariantMap(payload));
+    if (!featureReason.isEmpty()) {
+        _error = featureReason;
         emit changed();
         return;
     }
@@ -823,7 +851,7 @@ bool DCLinkMissionEditor::canRetry() const
            _pendingMutation.value(QStringLiteral("process")).toString() == _processId &&
            _pendingMutation.value(QStringLiteral("session")).toString() == _client->serviceSession() &&
            _pendingMutation.value(QStringLiteral("endpoint")).toMap() == _endpoint() &&
-           _stepSaveReason(QJsonObject::fromVariantMap(payload)).isEmpty();
+           _featureSaveReason(QJsonObject::fromVariantMap(payload)).isEmpty();
 }
 
 void DCLinkMissionEditor::retryChange()

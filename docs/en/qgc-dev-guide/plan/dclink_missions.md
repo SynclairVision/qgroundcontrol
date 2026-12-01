@@ -491,6 +491,11 @@ area, pick its name under **Area** in the rule editor. When the rule also has a
 camera condition, both have to match. Removing an area prompts you to repair
 its rule references before the draft can be saved.
 
+Set **Mission settings → Maximum GPS age for area rules** to require a recent
+valid GPS fix when checking an area condition. Enter the maximum age in whole
+seconds. **0** disables this additional check. When a rule is skipped because
+its GPS fix is missing or too old, **Run history** shows the reason.
+
 Try a route that crosses an area from outside to inside and back out. Add an
 **Anywhere on the leg** rule scoped to the area, then save and reload the
 mission. In PX4 SITL, use the **DCLink Mission** popup to verify that the

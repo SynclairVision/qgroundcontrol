@@ -233,6 +233,9 @@ QString historyReason(const QJsonObject& event, bool matched)
             return Editor::tr("%1 · inside %2").arg(detection, area);
         }
     } else {
+        if (reason == QStringLiteral("no_recent_area_gps")) {
+            return Editor::tr("No recent GPS fix for %1").arg(area);
+        }
         if (reason == QStringLiteral("outside_area") && !area.isEmpty()) {
             return Editor::tr("Outside %1").arg(area);
         }

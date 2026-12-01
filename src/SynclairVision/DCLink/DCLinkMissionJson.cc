@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 
 namespace DCLinkMissionJson {
 namespace {
@@ -226,12 +227,21 @@ QString unsupportedMission(const QJsonObject& mission)
         QStringLiteral("schema_version"), QStringLiteral("name"),  QStringLiteral("altitude_reference"),
         QStringLiteral("waypoints"),      QStringLiteral("rules"), QStringLiteral("areas")};
     const QStringList keys = mission.keys();
-    if (QSet<QString>(keys.begin(), keys.end()) != required ||
+    QSet<QString> fields(keys.begin(), keys.end());
+    fields.remove(QStringLiteral("settings"));
+    if (fields != required ||
         !mission.value(QStringLiteral("schema_version")).isDouble() ||
         mission.value(QStringLiteral("schema_version")).toDouble() != SCHEMA_VERSION ||
         mission.value(QStringLiteral("altitude_reference")).toString() != QStringLiteral("relative_home") ||
         !mission.value(QStringLiteral("rules")).isArray() || !mission.value(QStringLiteral("areas")).isArray()) {
         return QObject::tr("This mission contains an unsupported version, altitude reference, or feature. Read only.");
+    }
+    if (mission.contains(QStringLiteral("settings"))) {
+        const QJsonObject settings = mission.value(QStringLiteral("settings")).toObject();
+        const QString key = QStringLiteral("area_gps_max_age_s");
+        if (!hasKeys(settings, {key}) || !validInteger(settings.value(key), 0, std::numeric_limits<int>::max())) {
+            return QObject::tr("This mission contains unsupported settings. Read only.");
+        }
     }
     for (const auto& rule : mission.value(QStringLiteral("rules")).toArray()) {
         if (!supportsRule(rule.toObject())) {

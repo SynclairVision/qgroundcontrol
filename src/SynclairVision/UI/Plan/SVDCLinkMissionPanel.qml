@@ -18,6 +18,7 @@ Rectangle {
     readonly property var _point: editor.selectedWaypoint >= 0 ? editor.waypoints[editor.selectedWaypoint] || ({}) : (
                                                                      {})
     property bool addingWaypoints: false
+    property bool _settingsExpanded: false
     readonly property bool drawingArea: missionAreas.drawing
     readonly property string editingAreaId: missionAreas.editingId
     readonly property var areaOutline: missionAreas.outline
@@ -388,6 +389,39 @@ Rectangle {
                 wrapMode: Text.WordWrap
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.editor.hasDraft && !root.editor.readOnly
+
+                QGCButton {
+                    Layout.fillWidth: true
+                    text: root._settingsExpanded ? qsTr("Mission settings ▾") : qsTr("Mission settings ▸")
+                    onClicked: root._settingsExpanded = !root._settingsExpanded
+                }
+
+                SVDCLinkMissionField {
+                    id: areaGpsAge
+
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    enabled: root.editor.canEdit
+                    label: qsTr("Maximum GPS age for area rules (seconds)")
+                    value: root.editor.mission.settings?.area_gps_max_age_s ?? 0
+                    minimum: 0
+                    maximum: 2147483647
+                    decimals: 0
+                    onEdited: value => root.editor.setAreaGpsMaxAge(value)
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    text: qsTr("0 disables the additional GPS check.")
+                    wrapMode: Text.WordWrap
+                }
+            }
+
             SVDCLinkMissionAreas {
                 id: missionAreas
 
@@ -594,7 +628,8 @@ Rectangle {
 
         QGCButton {
             Layout.fillWidth: true
-            enabled: root.editor.canSave && root._numericValid && !missionAreas.editing
+            enabled: root.editor.canSave && root._numericValid && (!root._settingsExpanded || areaGpsAge.valid)
+                     && !missionAreas.editing
             text: root.editor.busy ? qsTr("Working…") : qsTr("Save to DCLink")
             visible: root.editor.hasDraft
 
