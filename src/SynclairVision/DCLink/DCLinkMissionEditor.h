@@ -3,6 +3,7 @@
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QMap>
 #include <QtCore/QObject>
+#include <QtCore/QSet>
 #include <QtCore/QTimer>
 #include <QtCore/QVariantList>
 #include <QtCore/QVariantMap>
@@ -40,6 +41,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool canEdit READ canEdit NOTIFY changed)
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
+    Q_PROPERTY(bool canDelete READ canDelete NOTIFY changed)
     Q_PROPERTY(bool fresh READ fresh NOTIFY changed)
     Q_PROPERTY(bool destinationMatches READ destinationMatches NOTIFY changed)
     Q_PROPERTY(bool conflict READ conflict NOTIFY changed)
@@ -100,6 +102,7 @@ public:
     bool busy() const;
     bool canEdit() const;
     bool canSave() const;
+    bool canDelete() const;
     bool fresh() const;
     bool destinationMatches() const;
 
@@ -146,7 +149,6 @@ public:
     Q_INVOKABLE void selectEntry(const QString& key);
     Q_INVOKABLE void newDraft();
     Q_INVOKABLE void duplicateDraft();
-    Q_INVOKABLE void discardDraft();
     Q_INVOKABLE void setName(const QString& name);
     Q_INVOKABLE void setAreaGpsMaxAge(int seconds);
     Q_INVOKABLE void setFinishAction(const QString& action);
@@ -172,7 +174,7 @@ public:
     Q_INVOKABLE QString missionDetectionReason(const QVariantMap& metadata, const QString& activeModel) const;
     Q_INVOKABLE void save();
     Q_INVOKABLE void reload();
-    Q_INVOKABLE void deleteMission();
+    Q_INVOKABLE void deleteMission(const QString& entry, quint32 savedRevision);
     Q_INVOKABLE void startMission(const QString& savedId, quint32 savedRevision, int vehicleId,
                                   const QString& session);
     Q_INVOKABLE void cancelRun(const QString& expectedRunId);
@@ -199,6 +201,11 @@ private:
     void _setDraft(const QVariantMap& draft);
     void _editMission(const QVariantMap& mission);
     void _createDraft(const QVariantMap& mission);
+    bool _makeDraftRoom();
+    bool _catalogContainsMission(const QString& id) const;
+    void _clearMissingCopies(const QSet<QString>& savedIds);
+    void _removeMissionCopies(const QString& id, const QVariantMap& endpoint);
+    void _resetSelection();
     bool _persist();
     void _restore();
     bool _send(const QString& action, const QVariantMap& payload, const QString& purpose,

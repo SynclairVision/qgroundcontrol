@@ -120,14 +120,7 @@ Rectangle {
             return
         }
         addingWaypoints = false;
-        if (editor.dirty) {
-            const dialog = leaveFactory.open();
-            if (dialog) {
-                dialog.proceed.connect(action);
-            }
-        } else {
-            action();
-        }
+        action()
     }
 
     function addAreaCorner(latitude, longitude) {
@@ -201,7 +194,7 @@ Rectangle {
             QGCLabel {
                 Layout.fillWidth: true
                 font.pointSize: ScreenTools.smallFontPointSize
-                text: qsTr("Offline · drafts are kept locally. Connect DigiView and refresh to read or save.")
+                text: qsTr("Offline · edits are kept on this device. Connect DigiView and refresh to save.")
                 visible: !root.editor.fresh
                 wrapMode: Text.WordWrap
             }
@@ -214,6 +207,7 @@ Rectangle {
 
                     Layout.fillWidth: true
                     currentIndex: root.entryIndex()
+                    displayText: currentIndex < 0 ? qsTr("Choose a mission…") : currentText
                     enabled: !root.editor.busy
                     model: root.editor.entries
                     textRole: "label"
@@ -249,7 +243,7 @@ Rectangle {
 
                         QGCMenuItem {
                             enabled: root.editor.hasDraft && !root.editor.readOnly && !root.editor.reviewRequired
-                            text: qsTr("Duplicate / Save as copy")
+                            text: qsTr("Make a copy")
 
                             onTriggered: root.editor.duplicateDraft()
                         }
@@ -260,9 +254,12 @@ Rectangle {
                             text: qsTr("Reload saved version")
 
                             onTriggered: {
-                                const message = qsTr("Replace this draft with the latest saved revision? "
-                                                     + "Local changes will be discarded.")
-                                root.confirm(qsTr("Reload mission"), message, function() { root.editor.reload() })
+                                if (root.editor.dirty) {
+                                    root.confirm(qsTr("Reload mission"), qsTr("Discard your edits and reload?"),
+                                        function() { root.editor.reload() })
+                                } else {
+                                    root.editor.reload()
+                                }
                             }
                         }
 
@@ -271,31 +268,6 @@ Rectangle {
                             text: qsTr("Import QGC plan…")
 
                             onTriggered: planFileDialog.openForLoad()
-                        }
-
-                        QGCMenuItem {
-                            enabled: root.editor.fresh && root.editor.destinationMatches
-                                     && root.editor.missionId.length > 0 && !root.editor.reviewRequired
-                            text: qsTr("Delete saved mission…")
-
-                            onTriggered: {
-                                const message = qsTr("Delete “%1” from this DCLink library? "
-                                    + "Your local draft is kept. This does not cancel a flight.")
-                                    .arg(root.editor.mission.name)
-                                root.confirm(qsTr("Delete saved mission"), message,
-                                             function() { root.editor.deleteMission() })
-                            }
-                        }
-
-                        QGCMenuItem {
-                            enabled: root.editor.hasDraft && !root.editor.reviewRequired
-                            text: qsTr("Remove local draft…")
-
-                            onTriggered: {
-                                const message = qsTr("Remove this local draft? The saved DCLink mission will remain.")
-                                root.confirm(qsTr("Remove local draft"), message,
-                                             function() { root.editor.discardDraft() })
-                            }
                         }
                     }
                 }
@@ -323,7 +295,7 @@ Rectangle {
                 Layout.fillWidth: true
                 font.pointSize: ScreenTools.smallFontPointSize
                 text: root.editor.draftSource
-                visible: root.editor.hasDraft && root.editor.draftSource !== root.editor.source
+                visible: root.editor.hasDraft && !root.editor.destinationMatches
                 wrapMode: Text.WordWrap
             }
 
@@ -352,7 +324,7 @@ Rectangle {
 
                 QGCButton {
                     enabled: !root.editor.busy && !root.editor.reviewRequired && !root.editor.readOnly
-                    text: qsTr("Save as copy")
+                    text: qsTr("Make a copy")
 
                     onClicked: root.editor.duplicateDraft()
                 }
@@ -519,7 +491,7 @@ Rectangle {
                 font.pointSize: ScreenTools.smallFontPointSize
                 text: root.addingWaypoints
                     ? qsTr("Click the map to add points. Select a point to move or edit it.")
-                    : qsTr("Add points to draw a route. An empty mission can be saved as a draft.")
+                    : qsTr("Add points to draw a route.")
                 visible: root.editor.hasDraft && (root.addingWaypoints || root.editor.waypoints.length === 0)
                 wrapMode: Text.WordWrap
             }
@@ -664,21 +636,38 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
-        QGCButton {
+        RowLayout {
             Layout.fillWidth: true
-            enabled: root.editor.canSave && root._numericValid && (!root._settingsExpanded || areaGpsAge.valid)
-                     && !missionAreas.editing && !missionRepeats.editing
-            text: root.editor.busy ? qsTr("Working…") : qsTr("Save to DCLink")
             visible: root.editor.hasDraft
 
-            onClicked: {
-                root.addingWaypoints = false;
-                if (root.editor.missionId.length === 0) {
-                    const message = qsTr("Save “%1” to %2? Saving does not start a mission.")
-                        .arg(root.editor.mission.name).arg(root.editor.source)
-                    root.confirm(qsTr("Save new mission"), message, function() { root.editor.save() })
-                } else {
-                    root.editor.save();
+            QGCButton {
+                readonly property bool _shared: root.editor.missionId.length > 0
+
+                enabled: !missionAreas.editing && !missionRepeats.editing && root.editor.canDelete
+                text: _shared ? qsTr("Delete…") : qsTr("Discard…")
+
+                onClicked: {
+                    const name = root.editor.mission.name
+                    const entry = root.editor.currentEntry
+                    const revision = root.editor.revision
+                    const shared = _shared
+                    const message = shared ? qsTr("Delete “%1” from the shared mission library?").arg(name)
+                                           : qsTr("Discard “%1” and its unsaved edits?").arg(name)
+                    root.confirm(shared ? qsTr("Delete mission") : qsTr("Discard mission"), message,
+                        function() { root.editor.deleteMission(entry, revision) })
+                }
+            }
+
+            QGCButton {
+                Layout.fillWidth: true
+                enabled: root.editor.canSave && root._numericValid && (!root._settingsExpanded || areaGpsAge.valid)
+                         && !missionAreas.editing && !missionRepeats.editing
+                primary: true
+                text: root.editor.busy ? qsTr("Working…") : qsTr("Save")
+
+                onClicked: {
+                    root.addingWaypoints = false
+                    root.editor.save()
                 }
             }
         }
@@ -719,57 +708,6 @@ Rectangle {
                 text: confirmDialog.message
                 width: Math.min(ScreenTools.defaultFontPixelWidth * 55, confirmDialog.maxContentAvailableWidth)
                 wrapMode: Text.WordWrap
-            }
-        }
-    }
-
-    QGCPopupDialogFactory {
-        id: leaveFactory
-
-        dialogComponent: leaveComponent
-    }
-
-    Component {
-        id: leaveComponent
-
-        QGCPopupDialog {
-            id: leaveDialog
-
-            signal proceed
-
-            buttons: Dialog.Cancel
-            title: qsTr("Unsaved mission draft")
-
-            ColumnLayout {
-                width: Math.min(ScreenTools.defaultFontPixelWidth * 45, leaveDialog.maxContentAvailableWidth)
-
-                QGCLabel {
-                    Layout.fillWidth: true
-                    text: qsTr("Keep this draft locally before switching? It will remain in the mission picker.")
-                    wrapMode: Text.WordWrap
-                }
-
-                QGCButton {
-                    Layout.fillWidth: true
-                    text: qsTr("Keep draft")
-
-                    onClicked: {
-                        leaveDialog.proceed();
-                        leaveDialog.close();
-                    }
-                }
-
-                QGCButton {
-                    Layout.fillWidth: true
-                    enabled: !root.editor.reviewRequired
-                    text: qsTr("Discard draft")
-
-                    onClicked: {
-                        root.editor.discardDraft();
-                        leaveDialog.proceed();
-                        leaveDialog.close();
-                    }
-                }
             }
         }
     }

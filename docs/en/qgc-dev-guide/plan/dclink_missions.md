@@ -78,14 +78,12 @@ the editor also attempts discovery when needed; there is no background polling.
 The panel identifies the current host, port and DCLink system/component. No
 aircraft connection is needed for authoring or library operations.
 
-- The picker combines retained local drafts and the selected source's catalog.
-  Confirmed entries show a revision; unsaved entries show their draft state.
-  Duplicate names receive a short identity suffix. Drafts for another DCLink
-  remain identifiable and cannot be saved to the current source accidentally.
-- **New** creates a local draft. Edit the name directly to rename it.
-  **More → Duplicate / Save as copy** retains the original and creates a new
-  local identity. The first **Save to DCLink** confirms the named destination
-  and creates the saved mission; later saves check the base revision first.
+- The picker shows the shared library and marks unsaved work. QGC keeps edits
+  on this device when you switch missions or close QGC. Entries from another
+  DCLink retain their original destination.
+- Select **New** to create a mission, or **More → Make a copy** to copy one.
+  Edit the name and select **Save** to publish to the shared library. Later
+  saves check the base revision first. Refresh Maintenance to see the saved changes.
 - **Add waypoints on map** enables insertion until **Done adding** or point
   selection. Select a numbered point to drag it, edit coordinates, altitude
   above HOME or acceptance radius, move it **Up/Down**, or remove it. A selected
@@ -97,9 +95,9 @@ aircraft connection is needed for authoring or library operations.
   Aircraft-default radii require confirmation of the editable positive radius.
   Unsupported content is listed and leaves the current draft intact. Import
   produces a new local draft and never saves or uploads automatically.
-- **More → Delete saved mission…** confirms the name and deletes only that
-  saved record/revision. Its local route is retained as an unsaved draft.
-  **Remove local draft…** separately removes local work.
+- **Delete…** confirms the name and removes the mission from the shared library
+  and this QGC profile. **Discard…** removes an unsaved mission from this device.
+  Refresh the other editor to see the updated library.
 
 The implementation is localized in `DCLinkMissionEditor`,
 `DCLinkMissionPlanImport`, the `UI/Plan/SVDCLinkMission*` components and the
@@ -109,7 +107,8 @@ The existing transport's strict JSON key check is shared with file import.
 
 Drafts are atomically stored in `dclink-mission-drafts.json` in QGC's application
 data directory, with mission content, saved base, destination and revision.
-There is room for 50 local drafts; explicitly remove unused drafts when full.
+There is room for 50 local copies. QGC releases inactive saved copies as needed
+and keeps unsaved edits until you save or discard them.
 A failed/corrupt local store is reported and prevents remote changes rather
 than overwriting the original file. The catalog is refreshed in consistent
 pages, restarting once if another client changes it during paging. At most
@@ -123,7 +122,7 @@ offered only in the same QGC process, source and DCLink boot. After either
 application restarts, refresh and inspect the relevant saved library; explicitly
 acknowledge that review before resuming edits. Discovery or a library read never
 replays the mutation. A revision conflict offers **Reload** with confirmation or
-**Save as copy**. Unsupported documents remain read only with their complete
+**Make a copy**. Unsupported documents remain read only with their complete
 content retained.
 
 ### Run a saved mission
@@ -175,12 +174,12 @@ requires a new operator confirmation.
    plan remains intact while DCLink points use the same underlying map.
 2. Create a named route, add and drag points, change altitude/radius and reorder
    them. Save, refresh and reload; confirm values and point order remain.
-3. Duplicate, rename and save a copy. Delete its saved record, then separately
-   remove its retained local draft; confirm the original remains unchanged.
-4. Keep a dirty draft while switching entries/destinations, restart QGC and
+3. Make and save a copy. Delete it and refresh both clients. Confirm the
+   copy disappears from both and the original remains.
+4. Edit a mission, switch entries or destinations, restart QGC and
    reopen it. Reconnect and verify it against the latest saved base before save.
 5. Edit the same saved revision from Maintenance. Saving the older QGC draft
-   must preserve local work and offer Reload/Save as copy without overwriting.
+   must preserve local work and offer **Reload** or **Make a copy**.
 6. Interrupt a save around its final commit. Refresh/retry the original change
    within the same session, or inspect the library after restart. Confirm no
    automatic replay, duplicate creation or unqualified Saved state.
@@ -235,7 +234,7 @@ requires a new operator confirmation.
 Plan presents an explicit **Aircraft plan / DCLink mission** destination. The
 existing aircraft plan, map and aircraft controls retain their current behavior.
 The DCLink destination uses a separate mission model and service connection;
-**Save to DCLink** must not call the aircraft **Upload** path.
+**Save** must not call the aircraft **Upload** path.
 
 The current `PlanMasterController` follows the active vehicle and uses its
 mission, fence and rally managers. Its offline controller vehicle enables local
@@ -258,25 +257,22 @@ vehicle-bound flight-command availability gate.
 ## Main screen
 
 Keep the map visible, with a mission picker and a compact editor for the selected
-item. The picker offers **New**, **Duplicate**, **Rename** and **Delete**.
+item. The selected mission shows **Save** and **Delete…** beneath the editor.
 Names are labels; distinguish duplicate names with a short mission ID only when
 needed.
 
-- **New** opens a named local draft; the first **Save to DCLink** creates it in
+- **New** opens a named mission; the first **Save** creates it in
   the shared library.
-- **Duplicate** opens a separate local draft. Its first save creates a new
+- **Make a copy** opens a separate local mission. Its first save creates a new
   mission identity and preserves the original mission.
-- **Rename** edits the draft name and uses the same revision-aware save as route
-  changes.
+- Edit the name and select **Save** to rename the mission.
 - **Delete** names the mission in its confirmation and follows the service's
   validation. A denied deletion shows the returned reason. Deleting a saved
   mission is not a flight cancellation action.
 
-**Save to DCLink** and **Start** are separate actions. Save changes a stored
-revision; it never starts or changes a running mission. Show a short state label
-such as **Local draft**, **Unsaved changes** or **Saved revision 4** beside the
-mission name. Display the running revision separately when execution support is
-available.
+**Save** updates the shared library. Start a saved revision in Fly View. The
+Plan editor shows whether the current mission has unsaved changes, and Fly View
+shows the revision used by the active run.
 
 The editor keeps the route visible and groups the optional **Rules** and
 **Areas** in expandable sections. Each added feature requires a matching
@@ -341,8 +337,8 @@ command is silently replaced by a convenient value.
 | Saved, no edits | Show the confirmed revision. Fly View can start it when the matching aircraft and runtime are ready. |
 | Local edits | Show **Unsaved changes**; save needs a valid draft and fresh compatible service. |
 | Stale/disconnected source | Show last-known library/revision; retain edits; disable remote save/start with a reason. |
-| Leaving a dirty draft | Offer **Keep draft**, **Discard** or **Cancel** before switching context. |
-| Base revision changed | Preserve draft; offer **Reload** or **Save as copy**. |
+| Leaving a mission with unsaved edits | Keep edits locally and mark the entry as unsaved. |
+| Base revision changed | Preserve draft; offer **Reload** or **Make a copy**. |
 | Save reply lost | Show outcome unknown; retain draft and request identity while reconciling. |
 | Unsupported import | List rejected items/frames; preserve the existing draft and saved mission. |
 | Editing while running | Show saved/draft and running revisions separately; save never changes the run. |
@@ -358,7 +354,7 @@ saved identity or base revision until its first save.
 
 After reconnect, refresh service state before deciding whether a save is safe.
 Conflicts never overwrite newer content automatically. **Reload** confirms
-discarding local changes; **Save as copy** preserves them in a separate mission.
+discarding local changes; **Make a copy** preserves them in a separate mission.
 An uncertain save uses the shared contract's reconciliation and retry rules.
 Do not allocate another copy or start a mission to resolve uncertainty. A service
 restart requires fresh reads and an operator decision before a new mutation.
@@ -427,7 +423,7 @@ A command timeout or failure also requests Hold. If a saved step is unavailable
 on the connected DCLink, the editor keeps it visible for replacement and
 blocks uploading the draft until its command steps are compatible.
 
-**Apply** updates the draft. **Save to DCLink** commits the mission and its rules
+**Apply** updates the draft. **Save** commits the mission and its rules
 together. Every run uses its selected saved revision. The Fly View status strip
 shows the wait countdown and new messages. Open **DCLink Mission** to see the
 latest message for that run or use the existing Cancel controls. New drafts
@@ -459,7 +455,7 @@ bash src/tools/sitl/run_qgc_mission.sh /path/to/px4-sitl /path/to/SynclairQGC
    waypoints, and set positive above-HOME altitudes and small acceptance radii
    for SITL, such as 8 m altitude and a 4 m radius. Add **Face north → Show
    message** at waypoint 1 and at 50% of the
-   leg, then **Save to DCLink**. Refresh and verify the saved revision. With
+   leg, then **Save**. Refresh and verify the saved revision. With
    the simulator airborne in Hold, open **Fly View → DCLink Mission**, choose
    that revision, select **Start mission…**, and **Confirm Start**. Start facing
    away from north. The countdown should appear at each trigger and the
@@ -502,7 +498,7 @@ match the stopped run. A DCLink restart requires a fresh Start.
 
 In **Repeat sections**, choose **Add repeat section**, pick the first and last
 waypoint, and enter **Total passes**. The first traversal counts as one.
-Select **Apply**, then **Save to DCLink**. The map highlights the range and the
+Select **Apply**, then **Save**. The map highlights the range and the
 direct return leg from its last waypoint to its first.
 
 For example, set waypoints 5–9 to five total passes. DCLink flies 1–4, then
@@ -520,8 +516,8 @@ section before saving.
 In **Areas**, choose **Draw area on map**. Tap at least three corners in order,
 name the area, and select **Finish area**. QGC closes the outline when you
 finish. Use **Undo corner** to remove the last tap, or use **Edit → Redraw** to
-replace an existing outline while keeping its rule assignments. **Save to
-DCLink** saves the route, rules, and areas together.
+replace an existing outline while keeping its rule assignments. **Save**
+publishes the route, rules, and areas together.
 
 An optional advisory appears in the Fly View **DCLink Mission** popup while
 the aircraft is inside the area on an active run. To scope an action to that
@@ -553,7 +549,7 @@ advisory appears while inside and the scoped action runs on its first match.
 - Disconnect, restart and source changes preserve local drafts without presenting
   cached server data as current.
 - Concurrent Maintenance and QGC edits produce a conflict with **Reload** and
-  **Save as copy**, preserving both the local draft and the confirmed server state.
+  **Make a copy**, preserving both the local draft and the confirmed server state.
 - A lost save reply is reconciled without a duplicate mission, implicit start or
   unconditional overwrite.
 - Rule and area data is preserved when a document opens read-only. Saves check
