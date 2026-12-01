@@ -36,6 +36,9 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     if (reason == QStringLiteral("unsupported_vehicle")) {
         return Editor::tr("Mission execution requires a PX4 multicopter.");
     }
+    if (reason == QStringLiteral("px4_backend_required")) {
+        return Editor::tr("Set the DCLink Control backend to Auto and restart DCLink to use PX4 missions.");
+    }
     if (reason == QStringLiteral("vehicle_disarmed") || reason == QStringLiteral("vehicle_not_airborne")) {
         return Editor::tr("The aircraft must already be armed and airborne.");
     }
