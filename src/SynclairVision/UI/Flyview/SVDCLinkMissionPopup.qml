@@ -52,12 +52,12 @@ Popup {
     parent: Overlay.overlay
     width: Math.max(0, Math.min(ScreenTools.defaultFontPixelHeight * 23, parent ? parent.width - _margin * 2 : 0))
     height: Math.max(0, Math.min(contents.implicitHeight + padding * 2, parent ? parent.height - _margin * 2 : 0))
-    x: parent ? (parent.width - width) / 2 : 0
+    x: parent ? parent.width - width - _margin : 0
     y: parent ? (parent.height - height) / 2 : 0
     padding: _margin
     modal: false
     focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: _resumeOpen ? Popup.CloseOnEscape : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
     function refresh() {
         closeResume()

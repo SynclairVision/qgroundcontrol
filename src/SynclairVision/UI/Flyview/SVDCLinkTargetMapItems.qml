@@ -18,6 +18,9 @@ MapItemGroup {
         && Math.abs(_target.latitudeDeg) <= 90 && Math.abs(_target.longitudeDeg) <= 180
     readonly property var _sightingCoordinate: Number.isFinite(sighting.latitude)
         ? QtPositioning.coordinate(sighting.latitude, sighting.longitude) : QtPositioning.coordinate()
+    readonly property var _resumeCoordinate: resumePreview.visit_number
+        ? QtPositioning.coordinate(resumePreview.latitude_deg, resumePreview.longitude_deg)
+        : QtPositioning.coordinate()
     property var aircraftCoordinate: QtPositioning.coordinate()
     property var sighting: ({})
     property var resumePreview: ({})
@@ -61,13 +64,39 @@ MapItemGroup {
     }
 
     MapPolyline {
-        visible: !!root.resumePreview.visit_number
+        visible: root._resumeCoordinate.isValid
         line.color: palette.buttonHighlight
         line.width: Math.max(2, ScreenTools.defaultFontPixelWidth * 0.6)
         path: visible ? [
             QtPositioning.coordinate(root.resumePreview.from_latitude_deg, root.resumePreview.from_longitude_deg),
-            QtPositioning.coordinate(root.resumePreview.latitude_deg, root.resumePreview.longitude_deg)
+            root._resumeCoordinate
         ] : []
+    }
+
+    MapQuickItem {
+        anchorPoint.x: rejoinMarker.width / 2
+        anchorPoint.y: rejoinMarker.height / 2
+        coordinate: root._resumeCoordinate
+        visible: coordinate.isValid
+        z: QGroundControl.zOrderMapItems
+
+        sourceItem: Rectangle {
+            id: rejoinMarker
+
+            Accessible.name: qsTr("Resume at waypoint %1").arg(root.resumePreview.waypoint_number || "")
+            border.color: palette.buttonHighlight
+            color: palette.window
+            height: ScreenTools.defaultFontPixelHeight * 1.4
+            radius: height / 2
+            width: Math.max(height, rejoinLabel.implicitWidth + ScreenTools.defaultFontPixelWidth)
+
+            QGCLabel {
+                id: rejoinLabel
+
+                anchors.centerIn: parent
+                text: root.resumePreview.waypoint_number ? String(root.resumePreview.waypoint_number) : ""
+            }
+        }
     }
 
     MapPolyline {
