@@ -20,6 +20,7 @@ MapItemGroup {
         ? QtPositioning.coordinate(sighting.latitude, sighting.longitude) : QtPositioning.coordinate()
     property var aircraftCoordinate: QtPositioning.coordinate()
     property var sighting: ({})
+    property var resumePreview: ({})
     required property var client
     required property var mapControl
     property bool rangeRings: false
@@ -57,6 +58,16 @@ MapItemGroup {
 
     QGCPalette {
         id: palette
+    }
+
+    MapPolyline {
+        visible: !!root.resumePreview.visit_number
+        line.color: palette.buttonHighlight
+        line.width: Math.max(2, ScreenTools.defaultFontPixelWidth * 0.6)
+        path: visible ? [
+            QtPositioning.coordinate(root.resumePreview.from_latitude_deg, root.resumePreview.from_longitude_deg),
+            QtPositioning.coordinate(root.resumePreview.latitude_deg, root.resumePreview.longitude_deg)
+        ] : []
     }
 
     MapPolyline {

@@ -65,6 +65,8 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QString recentRuleNotification READ recentRuleNotification NOTIFY changed)
     Q_PROPERTY(QStringList activeAreaLabels READ activeAreaLabels NOTIFY changed)
     Q_PROPERTY(bool canCancelRun READ canCancelRun NOTIFY changed)
+    Q_PROPERTY(bool canResumeRun READ canResumeRun NOTIFY changed)
+    Q_PROPERTY(QVariantMap resumePreview READ resumePreview NOTIFY changed)
     Q_PROPERTY(bool runHistoryAvailable READ runHistoryAvailable NOTIFY changed)
     Q_PROPERTY(bool canLoadRunHistory READ canLoadRunHistory NOTIFY changed)
     Q_PROPERTY(QString runHistoryStatus READ runHistoryStatus NOTIFY changed)
@@ -128,6 +130,8 @@ public:
     QString recentRuleNotification() const;
     QStringList activeAreaLabels() const;
     bool canCancelRun() const;
+    bool canResumeRun() const;
+    QVariantMap resumePreview() const;
     bool runHistoryAvailable() const;
     bool canLoadRunHistory() const;
     QString runHistoryStatus() const;
@@ -172,6 +176,9 @@ public:
     Q_INVOKABLE void startMission(const QString& savedId, quint32 savedRevision, int vehicleId,
                                   const QString& session);
     Q_INVOKABLE void cancelRun(const QString& expectedRunId);
+    Q_INVOKABLE void loadResumePreview(const QString& mode);
+    Q_INVOKABLE void clearResumePreview();
+    Q_INVOKABLE void resumeMission();
     Q_INVOKABLE void loadRunHistory();
     Q_INVOKABLE void retryChange();
     Q_INVOKABLE void acknowledgeReview();
@@ -215,6 +222,8 @@ private:
     void _receiveRunStatus(const QVariantMap& data);
     void _receiveRunHistory(const QVariantMap& result);
     void _executionFinished(const QString& action, const QString& code, const QVariantMap& data);
+    void _receiveResumePreview(const QString& code, const QVariantMap& data);
+    QVariantMap _resumePayload(const QString& mode) const;
     void _setRun(const QVariantMap& run);
 
     DCLinkMissionClient* const _client;
@@ -259,6 +268,8 @@ private:
     QVariantMap _runEndpoint;
     QString _runServiceSession;
     QVariantMap _run;
+    QVariantMap _resumePreview;
+    QString _resumeMode;
     QVariantMap _executionEndpoint;
     QString _executionServiceSession;
 };

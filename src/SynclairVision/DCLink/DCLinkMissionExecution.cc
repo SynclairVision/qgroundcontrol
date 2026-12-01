@@ -16,6 +16,8 @@ constexpr int RUN_STATUS_MAX_AGE_MS = 3500;
 constexpr int RUN_STATUS_PRIORITY_AGE_MS = 2500;
 constexpr int MAX_HISTORY_EVENTS = 8;
 const QString START = QStringLiteral("missions.start");
+const QString RESUME = QStringLiteral("missions.resume");
+const QString RESUME_PREVIEW = QStringLiteral("missions.resume_preview");
 const QString CANCEL = QStringLiteral("missions.cancel");
 const QString RUN_STATUS = QStringLiteral("missions.run_status");
 const QString RUN_HISTORY = QStringLiteral("missions.run_history");
@@ -54,6 +56,18 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     }
     if (reason == QStringLiteral("mission_in_progress")) {
         return Editor::tr("A mission is already in progress.");
+    }
+    if (reason == QStringLiteral("resume_unavailable")) {
+        return Editor::tr("The stopped mission is no longer available to continue.");
+    }
+    if (reason == QStringLiteral("resume_last_unavailable")) {
+        return Editor::tr("No waypoint has been reached in this part of the route.");
+    }
+    if (reason == QStringLiteral("resume_target_changed")) {
+        return Editor::tr("The rejoin waypoint changed. Preview the route again.");
+    }
+    if (reason == QStringLiteral("revision_conflict")) {
+        return Editor::tr("The saved mission was edited. Start the new revision from the mission picker.");
     }
     if (reason == QStringLiteral("vehicle_mismatch")) {
         return Editor::tr("Select the aircraft connected to this DCLink.");
@@ -327,6 +341,13 @@ bool validRun(const QVariantMap& run)
     const QJsonValue routeCount = json.value(QStringLiteral("route_waypoint_count"));
     const QJsonValue routeNumber = json.value(QStringLiteral("route_waypoint_number"));
     const QJsonValue repeatValue = json.value(QStringLiteral("repeat"));
+    const QJsonValue resumable = json.value(QStringLiteral("resumable"));
+    const QJsonValue resumeSource = json.value(QStringLiteral("resume_run_id"));
+    if ((!resumable.isUndefined() && (!resumable.isBool() ||
+         (resumable.toBool() && state != QStringLiteral("canceled") && state != QStringLiteral("interrupted")))) ||
+         (!resumeSource.isUndefined() && !validUuid(resumeSource.toVariant()))) {
+        return false;
+    }
     if (routeCount.isUndefined() && (!routeNumber.isUndefined() || !repeatValue.isUndefined())) {
         return false;
     }
@@ -358,7 +379,9 @@ bool validRun(const QVariantMap& run)
 bool matchesStart(const QVariantMap& run, const QVariantMap& pending)
 {
     const QVariantMap payload = pending.value(QStringLiteral("payload")).toMap();
-    return run.value(QStringLiteral("start_request_id")) == pending.value(QStringLiteral("request_id")) &&
+    return (pending.value(QStringLiteral("action")) != RESUME ||
+            run.value(QStringLiteral("resume_run_id")) == payload.value(QStringLiteral("run_id"))) &&
+           run.value(QStringLiteral("start_request_id")) == pending.value(QStringLiteral("request_id")) &&
            run.value(QStringLiteral("mission_id")) == payload.value(QStringLiteral("mission_id")) &&
            run.value(QStringLiteral("revision")).toUInt() == payload.value(QStringLiteral("revision")).toUInt() &&
            run.value(QStringLiteral("vehicle_system_id")).toInt() ==
@@ -406,7 +429,8 @@ QVariantList DCLinkMissionEditor::launchEntries() const
 bool DCLinkMissionEditor::executionReviewRequired() const
 {
     const QString action = _pendingMutation.value(QStringLiteral("action")).toString();
-    return action == START || action == CANCEL || (_pendingMutation.isEmpty() && _runLostOnRestart());
+    return action == START || action == RESUME || action == CANCEL ||
+           (_pendingMutation.isEmpty() && _runLostOnRestart());
 }
 
 bool DCLinkMissionEditor::_executionStatusFresh() const
@@ -636,6 +660,92 @@ bool DCLinkMissionEditor::canCancelRun() const
            ACTIVE_STATES.contains(state) && state != QStringLiteral("stopping");
 }
 
+bool DCLinkMissionEditor::canResumeRun() const
+{
+    const QStringList operations = _client->capabilities().value(QStringLiteral("operations")).toStringList();
+    return !busy() && !reviewRequired() && !executionReviewRequired() && _storageError.isEmpty() && _runFresh() &&
+           _run.value(QStringLiteral("resumable")).toBool() && _executionStatus.value(QStringLiteral("ready")).toBool() &&
+           executionVehicleId() == _run.value(QStringLiteral("vehicle_system_id")).toInt() &&
+           operations.contains(RESUME) && operations.contains(RESUME_PREVIEW);
+}
+
+QVariantMap DCLinkMissionEditor::resumePreview() const
+{
+    return canResumeRun() && _resumePreview.value(QStringLiteral("run_id")).toString() == runId()
+        ? _resumePreview : QVariantMap();
+}
+
+QVariantMap DCLinkMissionEditor::_resumePayload(const QString& mode) const
+{
+    return {{QStringLiteral("run_id"), runId()}, {QStringLiteral("mode"), mode},
+            {QStringLiteral("mission_id"), _run.value(QStringLiteral("mission_id"))},
+            {QStringLiteral("revision"), _run.value(QStringLiteral("revision"))},
+            {QStringLiteral("vehicle_system_id"), executionVehicleId()}};
+}
+
+void DCLinkMissionEditor::loadResumePreview(const QString& mode)
+{
+    if (!canResumeRun() || (mode != QStringLiteral("next") && mode != QStringLiteral("last") &&
+                            mode != QStringLiteral("closest"))) {
+        return;
+    }
+    _resumePreview.clear();
+    _resumeMode = mode;
+    _error.clear();
+    _send(RESUME_PREVIEW, _resumePayload(mode), QStringLiteral("resume_preview"));
+    emit changed();
+}
+
+void DCLinkMissionEditor::clearResumePreview()
+{
+    _resumeMode.clear();
+    _resumePreview.clear();
+    emit changed();
+}
+
+void DCLinkMissionEditor::_receiveResumePreview(const QString& code, const QVariantMap& data)
+{
+    if (_resumeMode.isEmpty() || !canResumeRun()) {
+        emit changed();
+        return;
+    }
+    const QJsonObject preview = QJsonObject::fromVariantMap(data);
+    const auto coordinate = [&](const QString& name, double limit) {
+        const QJsonValue value = preview.value(name);
+        return value.isDouble() && std::isfinite(value.toDouble()) && std::abs(value.toDouble()) <= limit;
+    };
+    const QJsonValue pass = preview.value(QStringLiteral("pass_number"));
+    if (code == QStringLiteral("ok") && data.value(QStringLiteral("run_id")).toString() == runId() &&
+        data.value(QStringLiteral("mode")).toString() == _resumeMode &&
+        integral(preview.value(QStringLiteral("visit_number")), 1, 1000) &&
+        integral(preview.value(QStringLiteral("waypoint_number")), 1, 1000) &&
+        integral(preview.value(QStringLiteral("skipped_visits")), 0, 999) &&
+        (pass.isUndefined() || (integral(preview.value(QStringLiteral("passes")), 2, 500) &&
+                                integral(pass, 1, preview.value(QStringLiteral("passes")).toDouble()))) &&
+        coordinate(QStringLiteral("latitude_deg"), 90) && coordinate(QStringLiteral("longitude_deg"), 180) &&
+        coordinate(QStringLiteral("from_latitude_deg"), 90) && coordinate(QStringLiteral("from_longitude_deg"), 180) &&
+        preview.value(QStringLiteral("altitude_m")).isDouble()) {
+        _resumePreview = data;
+        _resumePreview.insert(QStringLiteral("vehicle_system_id"), executionVehicleId());
+    } else {
+        _error = code == QStringLiteral("ok") ? tr("DCLink returned an invalid rejoin preview.")
+                                             : explainReason(data.value(QStringLiteral("reason")).toString(), data);
+    }
+    emit changed();
+}
+
+void DCLinkMissionEditor::resumeMission()
+{
+    const QVariantMap preview = resumePreview();
+    if (preview.isEmpty()) {
+        return;
+    }
+    QVariantMap payload = _resumePayload(preview.value(QStringLiteral("mode")).toString());
+    payload.insert(QStringLiteral("visit_number"), preview.value(QStringLiteral("visit_number")));
+    clearResumePreview();
+    _mutate(RESUME, payload);
+}
+
 bool DCLinkMissionEditor::runHistoryAvailable() const
 {
     return _client->available() && !_run.isEmpty() && _runEndpoint == _endpoint() &&
@@ -835,7 +945,7 @@ void DCLinkMissionEditor::_receiveRunStatus(const QVariantMap& data)
 
     const QVariantMap payload = _pendingMutation.value(QStringLiteral("payload")).toMap();
     const QString action = _pendingMutation.value(QStringLiteral("action")).toString();
-    const bool matchingStart = action == START && matchesStart(run, _pendingMutation);
+    const bool matchingStart = (action == START || action == RESUME) && matchesStart(run, _pendingMutation);
     const bool matchingCancel = action == CANCEL &&
         run.value(QStringLiteral("run_id")) == payload.value(QStringLiteral("run_id")) &&
         run.value(QStringLiteral("reason")).toString() == QStringLiteral("operator_cancel");
@@ -854,7 +964,7 @@ void DCLinkMissionEditor::_executionFinished(const QString& action, const QStrin
 {
     const QVariantMap run = data.value(QStringLiteral("run")).toMap();
     const QVariantMap payload = _pendingMutation.value(QStringLiteral("payload")).toMap();
-    const bool matches = action == START
+    const bool matches = action == START || action == RESUME
         ? matchesStart(run, _pendingMutation)
         : run.value(QStringLiteral("run_id")) == payload.value(QStringLiteral("run_id"));
     if (code == QStringLiteral("ok") && matches && validRun(run)) {

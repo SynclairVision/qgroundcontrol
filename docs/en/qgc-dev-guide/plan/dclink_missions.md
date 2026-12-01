@@ -487,6 +487,17 @@ bash src/tools/sitl/run_qgc_mission.sh /path/to/px4-sitl /path/to/SynclairQGC
    the switch from Offboard to Position. Reopen **DCLink Mission** to verify
    the stopped status. [PX4 joystick configuration](https://docs.px4.io/v1.18/en/config/joystick)
 
+## Continue a stopped mission
+
+After an eligible Cancel or pilot takeover, open **DCLink Mission → Continue
+mission…** in Fly View once the aircraft is ready. The default **Next pending
+waypoint** keeps the saved visit and repeat pass. **Last reached waypoint**
+revisits a waypoint in the same part of the route. **Closest remaining waypoint**
+can skip ahead within the current pass or non-repeating stretch. Check the
+direct path on the map, the waypoint and pass, and any skipped visits before
+selecting **Confirm Continue**. The saved revision, aircraft and HOME must
+match the stopped run. A DCLink restart requires a fresh Start.
+
 ## Repeat waypoint sections
 
 In **Repeat sections**, choose **Add repeat section**, pick the first and last

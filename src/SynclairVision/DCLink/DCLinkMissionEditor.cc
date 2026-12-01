@@ -1095,6 +1095,10 @@ void DCLinkMissionEditor::_finished(const QString& id, const QString& action, co
         _executionFinished(action, code, data);
         return;
     }
+    if (purpose == QStringLiteral("resume_preview")) {
+        _receiveResumePreview(code, data);
+        return;
+    }
     if (purpose == QStringLiteral("rule_resource")) {
         _finishRuleResource(action, code, data, requestedRecord);
         return;

@@ -19,6 +19,15 @@ Popup {
     property var _selection: null
     property var _confirmation: null
     property bool _historyExpanded: false
+    property bool _resumeOpen: false
+    property int _resumeIndex: 0
+    readonly property var _resumeModes: [
+        { key: "next", label: qsTr("Next pending waypoint") },
+        { key: "last", label: qsTr("Last reached waypoint") },
+        { key: "closest", label: qsTr("Closest remaining waypoint") }
+    ]
+    readonly property var _resumePreview: _editor.resumePreview
+    readonly property bool _resumeAircraftMatches: !!_activeVehicle && _activeVehicle.id === _editor.executionVehicleId
     readonly property int _selectedIndex: {
         if (!_selection || _selection.session !== _session)
             return -1
@@ -51,9 +60,21 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     function refresh() {
+        closeResume()
         _selection = null
         _confirmation = null
         _editor.refresh()
+    }
+
+    function closeResume() {
+        _resumeOpen = false
+        _editor.clearResumePreview()
+    }
+
+    function previewResume(index) {
+        _resumeIndex = index
+        if (_resumeAircraftMatches)
+            _editor.loadResumePreview(_resumeModes[index].key)
     }
 
     function prepareStart() {
@@ -78,12 +99,17 @@ Popup {
 
     onOpened: refresh()
     onClosed: {
+        closeResume()
         _selection = null
         _confirmation = null
         _historyExpanded = false
     }
-    on_ActiveVehicleChanged: _confirmation = null
+    on_ActiveVehicleChanged: {
+        _confirmation = null
+        closeResume()
+    }
     on_SessionChanged: {
+        closeResume()
         _confirmation = null
         _historyExpanded = false
     }
@@ -160,6 +186,76 @@ Popup {
                 onClicked: root._editor.cancelRun(root._editor.runId)
             }
 
+            SVDCLinkButton {
+                Layout.fillWidth: true
+                visible: !root._resumeOpen && !root._confirmation && root._resumeAircraftMatches
+                    && root._editor.canResumeRun
+                text: qsTr("Continue mission…")
+                onClicked: {
+                    root._resumeOpen = true
+                    root.previewResume(0)
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root._resumeOpen
+
+                QGCComboBox {
+                    Layout.fillWidth: true
+                    Accessible.name: qsTr("Rejoin choice")
+                    enabled: root._resumeAircraftMatches && root._editor.canResumeRun
+                    model: root._resumeModes
+                    textRole: "label"
+                    currentIndex: root._resumeIndex
+                    onActivated: index => root.previewResume(index)
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    text: {
+                        const preview = root._resumePreview
+                        if (!preview.visit_number)
+                            return root._editor.busy ? qsTr("Loading rejoin preview…") : ""
+                        let label = qsTr("Direct to waypoint %1 · %2 m above Home")
+                            .arg(preview.waypoint_number).arg(preview.altitude_m)
+                        if (preview.pass_number)
+                            label += qsTr(" · pass %1/%2").arg(preview.pass_number).arg(preview.passes)
+                        if (preview.skipped_visits)
+                            label += qsTr("\n%n waypoint visit(s) skipped", "", preview.skipped_visits)
+                        return label
+                    }
+                    textFormat: Text.PlainText
+                    visible: text.length > 0
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    SVDCLinkButton {
+                        text: qsTr("Back")
+                        onClicked: root.closeResume()
+                    }
+
+                    SVDCLinkButton {
+                        text: qsTr("Preview again")
+                        visible: !root._resumePreview.visit_number && root._editor.canResumeRun
+                        onClicked: root.previewResume(root._resumeIndex)
+                    }
+
+                    SVDCLinkButton {
+                        Layout.fillWidth: true
+                        enabled: root._resumeAircraftMatches && !!root._resumePreview.visit_number
+                        text: qsTr("Confirm Continue")
+                        onClicked: {
+                            root._editor.resumeMission()
+                            root.closeResume()
+                        }
+                    }
+                }
+            }
+
             Repeater {
                 model: root._editor.activeAreaLabels
 
@@ -200,7 +296,8 @@ Popup {
                 textRole: "label"
                 currentIndex: root._selectedIndex
                 displayText: currentIndex < 0 ? qsTr("Choose a saved mission…") : currentText
-                visible: root._entries.length > 0 && !root._confirmation && root._editor.flightRunText.length === 0
+                visible: root._entries.length > 0 && !root._confirmation && !root._resumeOpen
+                    && root._editor.flightRunText.length === 0
 
                 onActivated: index => {
                     const route = root._entries[index]
@@ -220,7 +317,7 @@ Popup {
                 }
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                visible: text.length > 0 && !root._editor.executionReviewRequired &&
+                visible: text.length > 0 && !root._resumeOpen && !root._editor.executionReviewRequired &&
                     (root._confirmation || root._editor.flightRunText.length === 0)
             }
 
@@ -237,7 +334,8 @@ Popup {
 
             RowLayout {
                 Layout.fillWidth: true
-                visible: !!root._confirmation || (root._entries.length > 0 && root._editor.flightRunText.length === 0)
+                visible: !root._resumeOpen
+                    && (!!root._confirmation || (root._entries.length > 0 && root._editor.flightRunText.length === 0))
 
                 SVDCLinkButton {
                     Layout.fillWidth: true
@@ -256,7 +354,7 @@ Popup {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root._editor.runHistoryAvailable && !root._confirmation
+                visible: root._editor.runHistoryAvailable && !root._confirmation && !root._resumeOpen
 
                 RowLayout {
                     Layout.fillWidth: true
