@@ -28,7 +28,7 @@ Item {
     readonly property var _areas: active && !_editor.readOnly ? _editor.areas.filter(area =>
         area.id !== editingAreaId && area.vertices.length >= 3) : []
     readonly property var _corners: active ? areaOutline : []
-    readonly property var _repeatPaths: {
+    readonly property var _additionalRoutePaths: {
         const paths = []
         if (active && !_editor.readOnly) {
             for (const section of _editor.mission.repeat_sections || []) {
@@ -39,6 +39,8 @@ Item {
                 paths.push({ returning: false, points: coordinates(_points.slice(first, last + 1)) })
                 paths.push({ returning: true, points: coordinates([_points[last], _points[first]]) })
             }
+            if (_points.length > 1 && _editor.mission.settings?.finish_action === "waypoint_one_hold")
+                paths.push({ returning: true, points: coordinates([_points[_points.length - 1], _points[0]]) })
         }
         return paths
     }
@@ -142,7 +144,7 @@ Item {
     }
 
     Instantiator {
-        model: root._repeatPaths
+        model: root._additionalRoutePaths
 
         delegate: MapPolyline {
             required property var modelData

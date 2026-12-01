@@ -20,6 +20,7 @@ inline constexpr QLatin1StringView TURN_TO_HEADING{"copter/rotate_heading"};
 bool uniqueObjectKeys(const QByteArray& json);
 bool parseObject(const QByteArray& json, QJsonObject& object, QString& error);
 QString validateMission(const QJsonObject& mission);
+bool validFinishAction(const QString& action);
 QString unsupportedMission(const QJsonObject& mission);
 QString validateRule(const QJsonObject& rule, const QJsonArray& waypoints, const QSet<QString>& areaIds);
 QString validateActions(const QJsonArray& actions, bool arrival);

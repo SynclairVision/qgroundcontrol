@@ -88,6 +88,12 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     if (reason == QStringLiteral("route_complete") || reason == QStringLiteral("safe_handoff")) {
         return Editor::tr("Waiting for Hold");
     }
+    if (reason == QStringLiteral("mission_rtl_confirmed")) {
+        return Editor::tr("Autopilot Return confirmed");
+    }
+    if (reason == QStringLiteral("mission_rtl_unconfirmed")) {
+        return Editor::tr("Autopilot Return was not confirmed.");
+    }
     if (reason == QStringLiteral("runtime_unavailable") || reason == QStringLiteral("start_expired")) {
         return Editor::tr("DCLink did not admit the mission in time.");
     }
@@ -502,11 +508,16 @@ QString DCLinkMissionEditor::runText() const
         return tr("Mission status unknown · refresh DCLink");
     }
     const QString state = _run.value(QStringLiteral("state")).toString();
+    const QString reason = _run.value(QStringLiteral("reason")).toString();
     const int reached = _run.value(QStringLiteral("waypoints_reached")).toInt();
     const int count = _run.value(QStringLiteral("waypoint_count")).toInt();
     QString details;
     if (state == QStringLiteral("queued") || state == QStringLiteral("starting")) {
         details = tr("Starting");
+    } else if (state == QStringLiteral("running") && reason == QStringLiteral("mission_rtl_pending")) {
+        details = tr("Waiting for autopilot Return");
+    } else if (state == QStringLiteral("running") && reason == QStringLiteral("mission_returning_to_waypoint_one")) {
+        details = tr("Returning to waypoint 1");
     } else if (state == QStringLiteral("running")) {
         const int routeNumber = _run.value(QStringLiteral("route_waypoint_number"), reached + 1).toInt();
         const int routeCount = _run.value(QStringLiteral("route_waypoint_count"), count).toInt();
@@ -555,11 +566,12 @@ QString DCLinkMissionEditor::runText() const
             }
         }
     } else if (state == QStringLiteral("completed")) {
-        details = tr("Completed · Hold");
+        details = reason == QStringLiteral("mission_rtl_confirmed") ? tr("Completed · RTL handed off")
+                                                                    : tr("Completed · Hold");
     } else if (state == QStringLiteral("canceled")) {
         details = tr("Canceled");
     } else {
-        details = explainReason(_run.value(QStringLiteral("reason")).toString());
+        details = explainReason(reason);
         if (state != QStringLiteral("stopping")) {
             details = tr("Stopped · %1").arg(details);
         }

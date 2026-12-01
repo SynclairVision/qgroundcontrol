@@ -197,6 +197,10 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
         !features.contains(QStringLiteral("mission_settings"))) {
         return tr("Update DCLink to save mission settings.");
     }
+    if (document.value(QStringLiteral("settings")).toObject().contains(QStringLiteral("finish_action")) &&
+        !features.contains(QStringLiteral("mission_finish_actions"))) {
+        return tr("Update DCLink to save mission finish actions.");
+    }
     if (document.contains(QStringLiteral("repeat_sections")) &&
         !features.contains(QStringLiteral("mission_repeat_sections"))) {
         return tr("Update DCLink to save repeat sections.");
@@ -491,22 +495,38 @@ void DCLinkMissionEditor::setName(const QString& name)
 
 void DCLinkMissionEditor::setAreaGpsMaxAge(int seconds)
 {
-    if (!canEdit() || seconds < 0) {
+    if (seconds >= 0) {
+        _setMissionSetting(QStringLiteral("area_gps_max_age_s"), seconds > 0 ? QVariant(seconds) : QVariant());
+    }
+}
+
+void DCLinkMissionEditor::setFinishAction(const QString& action)
+{
+    if (DCLinkMissionJson::validFinishAction(action)) {
+        _setMissionSetting(QStringLiteral("finish_action"),
+                           action == QStringLiteral("hold") ? QVariant() : QVariant(action));
+    }
+}
+
+void DCLinkMissionEditor::_setMissionSetting(const QString& name, const QVariant& value)
+{
+    if (!canEdit()) {
         return;
     }
-    QVariantMap content = mission();
+    const QVariantMap before = mission();
+    QVariantMap content = before;
     QVariantMap settings = content.value(QStringLiteral("settings")).toMap();
-    if (seconds > 0) {
-        settings.insert(QStringLiteral("area_gps_max_age_s"), seconds);
+    if (value.isValid()) {
+        settings.insert(name, value);
     } else {
-        settings.remove(QStringLiteral("area_gps_max_age_s"));
+        settings.remove(name);
     }
     if (settings.isEmpty()) {
         content.remove(QStringLiteral("settings"));
     } else {
         content.insert(QStringLiteral("settings"), settings);
     }
-    if (content != mission()) {
+    if (content != before) {
         _editMission(content);
     }
 }

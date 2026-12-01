@@ -227,6 +227,12 @@ bool parseObject(const QByteArray& json, QJsonObject& object, QString& error)
     return true;
 }
 
+bool validFinishAction(const QString& action)
+{
+    return action == QStringLiteral("hold") || action == QStringLiteral("rtl") ||
+           action == QStringLiteral("waypoint_one_hold");
+}
+
 QString unsupportedMission(const QJsonObject& mission)
 {
     const QSet<QString> required{
@@ -245,8 +251,12 @@ QString unsupportedMission(const QJsonObject& mission)
     }
     if (mission.contains(QStringLiteral("settings"))) {
         const QJsonObject settings = mission.value(QStringLiteral("settings")).toObject();
-        const QString key = QStringLiteral("area_gps_max_age_s");
-        if (!hasKeys(settings, {key}) || !validInteger(settings.value(key), 0, std::numeric_limits<int>::max())) {
+        const QJsonValue gpsAge = settings.value(QStringLiteral("area_gps_max_age_s"));
+        const QJsonValue finish = settings.value(QStringLiteral("finish_action"));
+        const int known = static_cast<int>(!gpsAge.isUndefined()) + static_cast<int>(!finish.isUndefined());
+        if (known == 0 || known != settings.size() ||
+            (!gpsAge.isUndefined() && !validInteger(gpsAge, 0, std::numeric_limits<int>::max())) ||
+            (!finish.isUndefined() && !validFinishAction(finish.toString()))) {
             return QObject::tr("This mission contains unsupported settings. Read only.");
         }
     }

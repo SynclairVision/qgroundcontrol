@@ -19,6 +19,11 @@ Rectangle {
                                                                      {})
     property bool addingWaypoints: false
     property bool _settingsExpanded: false
+    readonly property var _finishActions: [
+        { value: "hold", label: qsTr("Hold") },
+        { value: "rtl", label: qsTr("Autopilot Return (RTL)") },
+        { value: "waypoint_one_hold", label: qsTr("Go to waypoint 1, then Hold") }
+    ]
     readonly property bool drawingArea: missionAreas.drawing
     readonly property string editingAreaId: missionAreas.editingId
     readonly property var areaOutline: missionAreas.outline
@@ -397,6 +402,31 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root._settingsExpanded ? qsTr("Mission settings ▾") : qsTr("Mission settings ▸")
                     onClicked: root._settingsExpanded = !root._settingsExpanded
+                }
+
+                QGCLabel {
+                    visible: root._settingsExpanded
+                    text: qsTr("After the last waypoint")
+                }
+
+                QGCComboBox {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    enabled: root.editor.canEdit
+                    Accessible.name: qsTr("After the last waypoint")
+                    model: root._finishActions
+                    textRole: "label"
+                    currentIndex: root._finishActions.findIndex(action =>
+                        action.value === (root.editor.mission.settings?.finish_action ?? "hold"))
+                    onActivated: index => root.editor.setFinishAction(root._finishActions[index].value)
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded && root.editor.mission.settings?.finish_action === "rtl"
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    text: qsTr("Uses the autopilot’s return and landing settings.")
+                    wrapMode: Text.WordWrap
                 }
 
                 SVDCLinkMissionField {

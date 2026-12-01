@@ -145,6 +145,7 @@ public:
     Q_INVOKABLE void discardDraft();
     Q_INVOKABLE void setName(const QString& name);
     Q_INVOKABLE void setAreaGpsMaxAge(int seconds);
+    Q_INVOKABLE void setFinishAction(const QString& action);
     Q_INVOKABLE void addWaypoint(double latitude, double longitude);
     Q_INVOKABLE void updateWaypoint(int index, const QString& field, double value);
     Q_INVOKABLE void setWaypointCoordinate(int index, double latitude, double longitude);
@@ -187,6 +188,7 @@ private:
     QVariantMap _endpoint() const;
     QVariantMap _draft() const;
     QString _featureSaveReason(const QJsonObject& content) const;
+    void _setMissionSetting(const QString& name, const QVariant& value);
     void _setDraft(const QVariantMap& draft);
     void _editMission(const QVariantMap& mission);
     void _createDraft(const QVariantMap& mission);

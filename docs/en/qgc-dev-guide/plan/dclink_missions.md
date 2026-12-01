@@ -144,7 +144,15 @@ The Fly View mission panel and status strip show the running mission, revision a
 progress separately from the draft. New saves affect the shared library, and an
 admitted run continues with the original route. **Cancel run** requests Hold
 for that run. The existing flight controls also remain available. The panel
-reports completion after the final waypoint and confirmed Hold.
+reports completion after the selected finish action hands control to the autopilot.
+
+Under **Plan → Mission settings → After the last waypoint**, choose **Hold**,
+**Autopilot Return (RTL)**, or **Go to waypoint 1, then Hold**. The final waypoint’s
+rules finish first. Hold stays at the end of the route. The waypoint 1 option
+flies one direct leg shown on the map and holds on arrival. It does not replay
+rules. RTL uses the autopilot’s return and landing settings. **Completed · RTL
+handed off** means the autopilot confirmed Return mode. If Return remains
+unconfirmed, DCLink requests Hold and reports the failure.
 
 Expand **Run history** in the same panel to see the latest eight rule decisions,
 newest first. A row shows the rule number from the saved revision, its waypoint
