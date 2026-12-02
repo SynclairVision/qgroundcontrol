@@ -108,6 +108,18 @@ QVariantMap DCLinkMissionEditor::mission() const
     return _draft().value(QStringLiteral("mission")).toMap();
 }
 
+QString DCLinkMissionEditor::navigationBackend() const
+{
+    const QVariantMap settings = mission().value(QStringLiteral("settings")).toMap();
+    return settings.value(QStringLiteral("navigation_backend"), QStringLiteral("mavlink")).toString();
+}
+
+bool DCLinkMissionEditor::navigationBackendAvailable() const
+{
+    return fresh() && _client->capabilities().value(QStringLiteral("features")).toStringList()
+                          .contains(QStringLiteral("mission_navigation_backend"));
+}
+
 QVariantList DCLinkMissionEditor::waypoints() const
 {
     return mission().value(QStringLiteral("waypoints")).toList();
@@ -217,6 +229,10 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
     if (document.value(QStringLiteral("settings")).toObject().contains(QStringLiteral("finish_action")) &&
         !features.contains(QStringLiteral("mission_finish_actions"))) {
         return tr("Update DCLink to save mission finish actions.");
+    }
+    if (document.value(QStringLiteral("settings")).toObject().contains(QStringLiteral("navigation_backend")) &&
+        !features.contains(QStringLiteral("mission_navigation_backend"))) {
+        return tr("Update DCLink to save the mission navigation backend.");
     }
     if (document.contains(QStringLiteral("repeat_sections")) &&
         !features.contains(QStringLiteral("mission_repeat_sections"))) {
@@ -533,6 +549,14 @@ void DCLinkMissionEditor::setFinishAction(const QString& action)
     if (DCLinkMissionJson::validFinishAction(action)) {
         _setMissionSetting(QStringLiteral("finish_action"),
                            action == QStringLiteral("hold") ? QVariant() : QVariant(action));
+    }
+}
+
+void DCLinkMissionEditor::setNavigationBackend(const QString& backend)
+{
+    if (navigationBackendAvailable() && DCLinkMissionJson::validNavigationBackend(backend)) {
+        _setMissionSetting(QStringLiteral("navigation_backend"),
+                           backend == QStringLiteral("mavlink") ? QVariant() : QVariant(backend));
     }
 }
 

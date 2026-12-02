@@ -125,6 +125,26 @@ replays the mutation. A revision conflict offers **Reload** with confirmation or
 **Make a copy**. Unsupported documents remain read only with their complete
 content retained.
 
+### Mission navigation backend
+
+Under **Plan → DCLink mission → Mission settings → Navigation backend**, choose
+**MAVLink** (the default) or **MyGGNav**. This selects guidance for the saved
+mission, not a QGC preference or a global vehicle parameter. Changing the backend
+preserves the mission's waypoints, rules, steps, repeats, areas, and other settings.
+Save the mission before starting the selected revision in Fly View.
+
+The selector requires fresh discovery advertising `mission_navigation_backend`.
+Without it, the saved selection remains visible but cannot be changed. Saving a
+document containing `settings.navigation_backend` also requires this capability,
+alongside `mission_settings`, using the same save/retry gate as finish actions.
+The optional JSON string accepts only `mavlink` or `myggnav`; absence means
+`mavlink`. Selecting MAVLink removes this field and removes `settings` only if no
+other settings remain. Unknown values or non-string values open read-only with
+the complete document retained. Existing mission JSON RPCs carry the setting;
+no MAVLink message changes are needed. DCLink checks execution support for the
+selected saved revision at admission; QGC does not substitute the open Plan draft
+or silently fall back to MAVLink.
+
 ### Run a saved mission
 
 Use an armed, airborne PX4 multicopter in Hold or Position mode, with fresh

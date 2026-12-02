@@ -233,6 +233,11 @@ bool validFinishAction(const QString& action)
            action == QStringLiteral("waypoint_one_hold");
 }
 
+bool validNavigationBackend(const QString& backend)
+{
+    return backend == QStringLiteral("mavlink") || backend == QStringLiteral("myggnav");
+}
+
 QString unsupportedMission(const QJsonObject& mission)
 {
     const QSet<QString> required{
@@ -253,10 +258,14 @@ QString unsupportedMission(const QJsonObject& mission)
         const QJsonObject settings = mission.value(QStringLiteral("settings")).toObject();
         const QJsonValue gpsAge = settings.value(QStringLiteral("area_gps_max_age_s"));
         const QJsonValue finish = settings.value(QStringLiteral("finish_action"));
-        const int known = static_cast<int>(!gpsAge.isUndefined()) + static_cast<int>(!finish.isUndefined());
+        const QJsonValue navigation = settings.value(QStringLiteral("navigation_backend"));
+        const int known = static_cast<int>(!gpsAge.isUndefined()) + static_cast<int>(!finish.isUndefined()) +
+                          static_cast<int>(!navigation.isUndefined());
         if (known == 0 || known != settings.size() ||
             (!gpsAge.isUndefined() && !validInteger(gpsAge, 0, std::numeric_limits<int>::max())) ||
-            (!finish.isUndefined() && !validFinishAction(finish.toString()))) {
+            (!finish.isUndefined() && !validFinishAction(finish.toString())) ||
+            (!navigation.isUndefined() &&
+             (!navigation.isString() || !validNavigationBackend(navigation.toString())))) {
             return QObject::tr("This mission contains unsupported settings. Read only.");
         }
     }

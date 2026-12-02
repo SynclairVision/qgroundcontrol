@@ -24,6 +24,10 @@ Rectangle {
         { value: "rtl", label: qsTr("Autopilot Return (RTL)") },
         { value: "waypoint_one_hold", label: qsTr("Go to waypoint 1, then Hold") }
     ]
+    readonly property var _navigationBackends: [
+        { value: "mavlink", label: qsTr("MAVLink") },
+        { value: "myggnav", label: qsTr("MyGGNav") }
+    ]
     readonly property bool drawingArea: missionAreas.drawing
     readonly property string editingAreaId: missionAreas.editingId
     readonly property var areaOutline: missionAreas.outline
@@ -375,6 +379,34 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root._settingsExpanded ? qsTr("Mission settings ▾") : qsTr("Mission settings ▸")
                     onClicked: root._settingsExpanded = !root._settingsExpanded
+                }
+
+                QGCLabel {
+                    visible: root._settingsExpanded
+                    text: qsTr("Navigation backend")
+                }
+
+                QGCComboBox {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    enabled: root.editor.canEdit && root.editor.navigationBackendAvailable
+                    Accessible.name: qsTr("Navigation backend")
+                    model: root._navigationBackends
+                    textRole: "label"
+                    currentIndex: root._navigationBackends.findIndex(backend =>
+                        backend.value === root.editor.navigationBackend)
+                    onActivated: index => root.editor.navigationBackend = root._navigationBackends[index].value
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    text: root.editor.navigationBackendAvailable
+                        ? qsTr("Saved with this mission. Waypoints, rules and steps are unchanged.")
+                        : root.editor.fresh ? qsTr("Update DCLink to select the mission navigation backend.")
+                                            : qsTr("Connect DigiView and refresh to select the navigation backend.")
+                    wrapMode: Text.WordWrap
                 }
 
                 QGCLabel {
