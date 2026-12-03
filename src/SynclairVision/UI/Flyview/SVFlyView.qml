@@ -46,9 +46,9 @@ Item {
     property real leftToolStripBottom: 0
     property bool previewMode: false
     property real statusStripInset: 0
+    property real toolbarInset: 0
 
     property int _widgetMargin: 0
-    property int _toolBarHeight: 0
     property real pipViewWidth: 0
 
     property double _ar: QGroundControl.videoManager.gstreamerEnabled
@@ -358,8 +358,6 @@ Item {
         //(root.isMaximized || QGroundControl.videoManager.fullScreen)
         property bool adjustHud: SVSettings.alignHud && QGroundControl.videoManager.decoding
         //property bool adjustHud:  && QGroundControl.videoManager.decoding + SVState.aiOverlay
-        readonly property real toolbarInset: SVState.toolbar ? _toolBarHeight : 0
-
         property real heightOffset: (root.height - videoContentArea.height) / 2
         property real widthOffset: (root.width - videoContentArea.width) / 2
 
@@ -373,13 +371,15 @@ Item {
         anchors.leftMargin: _widgetMargin + ((adjustHud && detectionPosition === "ColumnLeft") ? detectionOverlay.width : 0)
         anchors.rightMargin: _widgetMargin + ((adjustHud && (detectionPosition === "ColumnRight" || detectionPosition === "Single")) ? detectionOverlay.width : 0)
         anchors.bottomMargin: _widgetMargin + ((adjustHud && detectionPosition === "RowBottom") ? detectionOverlay.height : 0)
-        //anchors.topMargin: _widgetMargin + (adjustHud ? (Math.max(Math.max(toolbarInset, heightOffset), adjustHud && detectionPosition === "RowTop" ? detectionOverlay.height : 0)
-        anchors.topMargin: _widgetMargin + root.statusStripInset
-            + (adjustHud ? (Math.max(Math.max(0, toolbarInset - heightOffset),
-                                    detectionPosition === "RowTop" ? detectionOverlay.height : 0)) : toolbarInset)
+        anchors.topMargin: root._widgetMargin + root.statusStripInset
+            + (adjustHud ? Math.max(Math.max(0, root.toolbarInset - heightOffset),
+                                   root.detectionPosition === "RowTop" ? detectionOverlay.height : 0)
+                         : root.toolbarInset)
         offsetX: adjustHud ? (anchors.rightMargin - _widgetMargin + Math.floor(widthOffset)) : 0
-        //offsetY: SVUnits.objectWidth + toolbarInset + (adjustHud ? Math.max(Math.max(toolbarInset, heightOffset), detectionPosition === "RowTop" ? detectionOverlay.height : 0)
-        offsetY: SVUnits.objectWidth + (adjustHud ? (Math.max(Math.max(toolbarInset, heightOffset) - toolbarInset, detectionPosition === "RowTop")) : 0)
+        offsetY: SVUnits.objectWidth + (adjustHud
+            ? Math.max(Math.max(root.toolbarInset, heightOffset) - root.toolbarInset,
+                       root.detectionPosition === "RowTop")
+            : 0)
         leftToolStripBottom: root.leftToolStripBottom
         pipViewWidth: root.pipViewWidth
         visible: !root.previewMode && !SVState.cursorTrackingSessionActive

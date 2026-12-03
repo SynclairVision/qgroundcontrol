@@ -10,7 +10,7 @@ Item {
     required property var client
     property string layoutWarning: ""
     readonly property real margin: ScreenTools.defaultFontPixelHeight * 0.25
-    readonly property real minimumWidth: ScreenTools.defaultFontPixelWidth * 28 + _rowHeight + margin * 2
+    readonly property real minimumWidth: connectionIndicator.implicitWidth + optionsButton.width + margin * 4
     readonly property real _rowHeight: ScreenTools.defaultFontPixelHeight * 1.5
     readonly property var _target: client ? client.targetView : ({})
     readonly property bool _connected: !!client && client.connected === true
@@ -45,8 +45,9 @@ Item {
 
     height: implicitHeight
     implicitHeight: content.implicitHeight + margin * 2
-    implicitWidth: connectionIndicator.implicitWidth + commandLabel.implicitWidth + controlLabel.implicitWidth
-        + targetLabel.implicitWidth + optionsButton.width + margin * 10
+    implicitWidth: Math.ceil(Math.max(minimumWidth + commandLabel.implicitWidth + controlLabel.implicitWidth
+                                    + targetLabel.implicitWidth + statusFields.spacing * 3,
+                                    alertLabel.implicitWidth + margin * 2))
 
     signal optionsRequested()
 
@@ -160,6 +161,8 @@ Item {
         }
 
         QGCLabel {
+            id: alertLabel
+
             color: root._warning ? palette.warningText : palette.text
             text: root._alertText
             textFormat: Text.PlainText

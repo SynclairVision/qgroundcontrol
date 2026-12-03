@@ -56,6 +56,8 @@ Item {
     readonly property var _videoCommandPlacement: placeVideoCommands()
     readonly property bool statusStripBelowRightTools: width - parentToolInsets.leftEdgeTopInset
         - parentToolInsets.rightEdgeTopInset - SVUnits.margin * 2 < ScreenTools.defaultFontPixelWidth * 32
+    readonly property real _statusStripBottom: dclinkStatusStrip.visible
+        ? dclinkStatusStrip.y + dclinkStatusStrip.height + SVUnits.margin : 0
     readonly property bool welcomePromptAcknowledged: {
         const shownIds = QGroundControl.settingsManager.appSettings.firstRunPromptIdsShown.rawValue
         return shownIds.includes(QGroundControl.corePlugin.svInitialWelcomePromptId)
@@ -120,10 +122,7 @@ Item {
         topEdgeLeftInset: dclinkTargetViews.visible && root._separateColumns
             ? Math.max(root.parentToolInsets.topEdgeLeftInset, dclinkTargetViews.y + dclinkTargetViews.height)
             : root.parentToolInsets.topEdgeLeftInset
-        topEdgeCenterInset: dclinkStatusStrip.visible
-            ? Math.max(root.parentToolInsets.topEdgeCenterInset,
-                       dclinkStatusStrip.y + dclinkStatusStrip.height + SVUnits.margin)
-            : root.parentToolInsets.topEdgeCenterInset
+        topEdgeCenterInset: Math.max(root.parentToolInsets.topEdgeCenterInset, root._statusStripBottom)
         topEdgeRightInset: dclinkPanel.visible && root._mainMap
             ? Math.max(root.parentToolInsets.topEdgeRightInset,
                        dclinkTargetViews.visible && !root._separateColumns
@@ -137,7 +136,13 @@ Item {
     Binding {
         target: toolbar
         property: "visible"
-        value: SVState.toolbar && !QGroundControl.videoManager.fullScreen && !SVState.cursorTrackingSessionActive
+        value: !QGroundControl.videoManager.fullScreen && !SVState.cursorTrackingSessionActive
+    }
+
+    Binding {
+        target: toolbar
+        property: "showToolbarControls"
+        value: SVState.toolbar && SVState.hud
     }
 
     Binding {
@@ -158,12 +163,11 @@ Item {
         parent: videoControl ? videoControl : root
         anchors.fill: parent
         _widgetMargin: flyView ? flyView.customLayerWidgetMargin : 0
-        _toolBarHeight: SVState.toolbar && toolbar ? toolbar.height : 0
+        toolbarInset: toolbar ? toolbar.occupiedHeight : 0
         pipViewWidth: pipView && pipView._isExpanded ? pipView.width : ScreenTools.defaultFontPixelHeight * 2
         leftToolStripBottom: widgetLayer ? widgetLayer.customLayerToolStrip.topEdgeLeftInset : 0
         previewMode: videoControl && videoControl.pipState.state === videoControl.pipState.pipState
-        statusStripInset: dclinkStatusStrip.visible
-            ? dclinkStatusStrip.y + dclinkStatusStrip.height + SVUnits.margin : 0
+        statusStripInset: root._statusStripBottom
         visible: SVState.synclairOverlay
             && videoControl
             && videoControl.pipState.state !== videoControl.pipState.windowState
@@ -179,14 +183,20 @@ Item {
             : root.parentToolInsets.topEdgeCenterInset
         readonly property real availableWidth: Math.max(0, root.width - x - SVUnits.margin
             - (root.statusStripBelowRightTools ? 0 : root.parentToolInsets.rightEdgeTopInset))
-        width: Math.min(availableWidth, Math.max(availableWidth / 2, implicitWidth))
+        width: Math.min(availableWidth, implicitWidth)
         client: SVBackend.dclink
         layoutWarning: !root._mainMap && SVSettings.dclinkVideoCommandsVisible
             && dclinkPanel.visibleFavoriteCount > 0 && !synclairFlyView.commandPlacementBlocked
             && !root._videoCommandPlacement.available ? qsTr("Favorites need more space") : ""
         onOptionsRequested: displayOptions.open()
-        visible: root._overlayVisible && width > 0
+        visible: root._overlayVisible && SVState.hud && width >= minimumWidth
         z: 2
+
+        onVisibleChanged: {
+            if (!visible && displayOptions) {
+                displayOptions.close()
+            }
+        }
     }
 
     SVDCLinkPanel {
@@ -195,9 +205,7 @@ Item {
         x: root._mainMap
             ? Math.max(0, root.width - width - root.parentToolInsets.rightEdgeTopInset - SVUnits.margin)
             : Math.max(0, Math.min(root.width - width, root._videoToolsRect.x + root._videoToolsRect.width - width))
-        y: root._mainMap
-            ? (dclinkStatusStrip.visible ? dclinkStatusStrip.y + dclinkStatusStrip.height + SVUnits.margin : 0)
-            : root._videoCommandPlacement.y
+        y: root._mainMap ? root._statusStripBottom : root._videoCommandPlacement.y
         width: root._mainMap
             ? Math.min(ScreenTools.defaultFontPixelHeight * 15,
                        Math.max(0, root.width - root.parentToolInsets.leftEdgeTopInset
@@ -220,7 +228,7 @@ Item {
 
         x: root._separateColumns ? root.parentToolInsets.leftEdgeTopInset + SVUnits.margin : dclinkPanel.x
         y: root._separateColumns
-            ? dclinkStatusStrip.y + dclinkStatusStrip.height + SVUnits.margin
+            ? Math.max(root._statusStripBottom, root.parentToolInsets.topEdgeCenterInset)
             : dclinkPanel.y + dclinkPanel.height + SVUnits.margin
         width: dclinkPanel.width
         maximumHeight: Math.max(0, root.height - y - (root._separateColumns
@@ -288,15 +296,11 @@ Item {
         }
     }
 
-    on_OverlayVisibleChanged: {
-        if (!_overlayVisible) displayOptions.close()
-    }
-
     SVShortcutHandler {
         parent: flyView ? flyView : root
         anchors.fill: parent
         flyView: synclairFlyView
-        toolbarVisible: toolbar ? toolbar.visible : false
+        toolbarVisible: toolbar ? toolbar.toolbarControlsVisible : false
         z: QGroundControl.zOrderTopMost
     }
 
