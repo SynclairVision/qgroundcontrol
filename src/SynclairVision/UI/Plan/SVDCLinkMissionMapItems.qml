@@ -16,6 +16,7 @@ Item {
     readonly property var _editor: SVBackend.missionEditor
     property var _line: null
     property var _preview: null
+    property var _previewLabel: null
     property var _previewLine: null
     property var _ruleLine: null
     property var _ruleMarker: null
@@ -61,6 +62,8 @@ Item {
     required property bool drawingArea
     required property string editingAreaId
     required property var areaOutline
+    required property bool areaNoFly
+    required property string areaName
     required property var ruleFocus
     required property var mapControl
 
@@ -75,7 +78,12 @@ Item {
         _radius = radiusComponent.createObject(mapControl);
         _preview = polygonComponent.createObject(mapControl, {
             draft: true, path: Qt.binding(() => root.coordinates(root._corners)),
+            noFly: Qt.binding(() => root.areaNoFly),
             visible: Qt.binding(() => root._corners.length >= 3)
+        });
+        _previewLabel = areaLabelComponent.createObject(mapControl, {
+            vertices: Qt.binding(() => root._corners), name: Qt.binding(() => root.areaName),
+            noFly: Qt.binding(() => root.areaNoFly)
         });
         _previewLine = previewLineComponent.createObject(mapControl);
         _ruleLine = ruleLineComponent.createObject(mapControl);
@@ -83,6 +91,7 @@ Item {
         mapControl.addMapItem(_line);
         mapControl.addMapItem(_radius);
         mapControl.addMapItem(_preview);
+        mapControl.addMapItem(_previewLabel);
         mapControl.addMapItem(_previewLine);
         mapControl.addMapItem(_ruleLine);
         mapControl.addMapItem(_ruleMarker);
@@ -99,6 +108,10 @@ Item {
         if (_preview) {
             mapControl.removeMapItem(_preview);
             _preview.destroy();
+        }
+        if (_previewLabel) {
+            mapControl.removeMapItem(_previewLabel);
+            _previewLabel.destroy();
         }
         if (_previewLine) {
             mapControl.removeMapItem(_previewLine);
@@ -165,7 +178,9 @@ Item {
         MapPolygon {
             required property bool draft
             property bool highlighted: false
-            readonly property color _outlineColor: highlighted ? palette.buttonHighlight : palette.brandPrimary
+            property bool noFly: false
+            readonly property color _outlineColor: noFly ? palette.warningText
+                : highlighted ? palette.buttonHighlight : palette.brandPrimary
 
             border.color: _outlineColor
             border.width: ScreenTools.defaultFontPixelWidth * (draft || highlighted ? 0.35 : 0.2)
@@ -175,10 +190,49 @@ Item {
     }
 
     Component {
+        id: areaLabelComponent
+
+        MapQuickItem {
+            id: areaLabel
+
+            required property var vertices
+            required property string name
+            required property bool noFly
+
+            coordinate: vertices.length > 0
+                ? QtPositioning.coordinate(vertices[0].latitude_deg, vertices[0].longitude_deg)
+                : QtPositioning.coordinate()
+            visible: noFly && vertices.length >= 3
+            anchorPoint.x: sourceItem.width / 2
+            anchorPoint.y: sourceItem.height
+            autoFadeIn: false
+            z: QGroundControl.zOrderMapItems
+
+            sourceItem: Rectangle {
+                width: noFlyLabel.implicitWidth + ScreenTools.defaultFontPixelWidth * 2
+                height: noFlyLabel.implicitHeight + ScreenTools.defaultFontPixelWidth
+                color: palette.window
+                border.color: palette.warningText
+                radius: ScreenTools.defaultBorderRadius
+
+                QGCLabel {
+                    id: noFlyLabel
+
+                    anchors.centerIn: parent
+                    color: palette.warningText
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    text: qsTr("No-fly · %1\nAll altitudes").arg(areaLabel.name)
+                    textFormat: Text.PlainText
+                }
+            }
+        }
+    }
+
+    Component {
         id: previewLineComponent
 
         MapPolyline {
-            line.color: palette.brandPrimary
+            line.color: root.areaNoFly ? palette.warningText : palette.brandPrimary
             line.width: ScreenTools.defaultFontPixelWidth * 0.35
             path: root.coordinates(root._corners)
             visible: root._corners.length === 2
@@ -256,19 +310,31 @@ Item {
 
             required property var modelData
             property var polygon: null
+            property var label: null
 
             Component.onCompleted: {
                 polygon = polygonComponent.createObject(root.mapControl, {
                     draft: false,
+                    noFly: Qt.binding(() => areaDelegate.modelData.no_fly === true),
                     highlighted: Qt.binding(() => areaDelegate.modelData.id === root.ruleFocus?.areaId),
                     path: Qt.binding(() => root.coordinates(areaDelegate.modelData.vertices))
                 })
                 root.mapControl.addMapItem(polygon)
+                label = areaLabelComponent.createObject(root.mapControl, {
+                    vertices: Qt.binding(() => areaDelegate.modelData.vertices),
+                    name: Qt.binding(() => areaDelegate.modelData.name),
+                    noFly: Qt.binding(() => areaDelegate.modelData.no_fly === true)
+                })
+                root.mapControl.addMapItem(label)
             }
             Component.onDestruction: {
                 if (polygon) {
                     root.mapControl.removeMapItem(polygon)
                     polygon.destroy()
+                }
+                if (label) {
+                    root.mapControl.removeMapItem(label)
+                    label.destroy()
                 }
             }
         }
@@ -308,7 +374,7 @@ Item {
 
                     sourceItem: Rectangle {
                         color: palette.window
-                        border.color: palette.brandPrimary
+                        border.color: root.areaNoFly ? palette.warningText : palette.brandPrimary
                         border.width: ScreenTools.defaultFontPixelWidth * 0.2
                         width: ScreenTools.defaultFontPixelHeight * 1.25
                         height: width

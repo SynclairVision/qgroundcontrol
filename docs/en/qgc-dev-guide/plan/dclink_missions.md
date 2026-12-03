@@ -417,8 +417,14 @@ image**, or **Loiter here**. Mark sighting records the aircraft
 location when the step runs. The latest sighting for the selected aircraft and
 run appears on the Fly map. Capture image saves a JPEG from the onboard DigiView
 feed. Loiter here settles the aircraft at its current position and holds
-for 1–60 seconds, then continues. Wait and loiter steps share the
-mission's 300-second duration limit.
+for the chosen duration, then continues. Wait and loiter durations accept positive
+whole seconds from 1 to 2147483647 (the numeric representation limit, not an
+operational timing cap). There is no 60-second step or 300-second mission limit.
+Saving a step over 60 seconds or a total over 300 seconds, weighted by repeat
+passes, requires the `mission_extended_durations` capability. The same check
+applies to reusable behavior saves, mutations, and explicit retries; older
+DCLink builds cannot receive these extensions. Live loiter countdowns can include
+the additional 10-second settling allowance without overflowing the duration.
 
 Flight status shows the current observation step. **Run history** shows recent
 completed observation actions, including the saved JPEG name. Sighting records
@@ -432,12 +438,45 @@ one into the rule. QGC and Maintenance use the same behavior library. Copying
 replaces the rule's steps, and you can edit the copy before applying the rule.
 Each saved mission revision keeps its own steps when a behavior is removed.
 
-Refresh the DCLink mission library to load the compatible command choices.
-**Turn to heading** is available at waypoint and leg triggers. Enter a whole
-heading from 0 to 359 degrees clockwise from north. Leave it blank for north
-or choose **Face north**. DCLink holds the current position during the turn,
-then continues the steps and the route.
-Fly View shows the command and its remaining time budget of up to 20 seconds.
+Refresh the DCLink mission library to load compatible command choices. Select
+**Custom command**, then choose the advertised command by label and canonical ID.
+Only these mission-safe IDs are supported:
+
+| Command ID | Setting | Meaning when supplied | Runtime default when omitted |
+| --- | --- | --- | --- |
+| `copter/move_forward` | `STEP_M` | Signed distance in metres; negative moves backward. | 5 m |
+| `copter/move_up` | `STEP_M` | Distance magnitude in metres (absolute value). | 1 m |
+| `copter/move_down` | `STEP_M` | Distance magnitude in metres (absolute value). | 1 m |
+| `copter/rotate_left` | `STEP_DEG` | Angle magnitude; shortest heading error. | 20° |
+| `copter/rotate_north` | None | Turn to north while holding XY. | North |
+| `copter/rotate_heading` | `heading_deg` | Absolute whole heading, 0–359° clockwise from north. | See below. |
+
+The movement/relative-angle descriptors have null lower and upper bounds:
+null means no bound, not zero. Values must be finite JSON numbers, not booleans
+or numeric strings. No other settings, such as `RATE_HZ` or `DONE_ERR`, are
+accepted. The heading can use legacy root `heading_deg` or
+`command_settings.heading_deg`, never both heading values. Existing legacy
+shapes, explicit empty settings, and absent fields are retained; QGC does not
+write runtime defaults into saved steps. A new settings-form heading is required;
+an existing command with no heading retains its north (0°) meaning.
+Rotate-left guidance uses shortest heading error toward its target, not a
+guaranteed left sweep or multiple revolutions.
+
+The **Completion timeout** is a positive whole number of seconds up to
+2147483647. Blank omits `timeout_s` and uses the runtime default of 20 seconds.
+It is a completion deadline, not the command's run duration. Fly View shows the
+remaining command budget without the old fixed 20-second display ceiling.
+New command IDs, `command_settings`, or `timeout_s` require
+`mission_command_settings` and a valid matching descriptor. The separate
+capability member of that name supplies setting types, defaults, nullable bounds,
+units, required flags, and timeout metadata; `mission_commands` remains a list
+of `{id, label}`. Unavailable or malformed metadata leaves saved fields visible
+and unchanged, rather than substituting defaults. Unknown action fields or values
+open read-only, with their raw step content visible. The same capability gate
+covers behavior saves, normal mutations, and original-request retries.
+Plain north and legacy root-heading commands remain compatible with older
+`mission_command_steps` backends.
+
 **Cancel run** ends the mission and requests Hold while a command is active.
 A command timeout or failure also requests Hold. If a saved step is unavailable
 on the connected DCLink, the editor keeps it visible for replacement and
@@ -538,6 +577,25 @@ name the area, and select **Finish area**. QGC closes the outline when you
 finish. Use **Undo corner** to remove the last tap, or use **Edit → Redraw** to
 replace an existing outline while keeping its rule assignments. **Save**
 publishes the route, rules, and areas together.
+
+Select **No-fly area (all altitudes)** to mark the area's two-dimensional footprint
+as forbidden at every altitude. Saved and preview no-fly polygons use warning
+styling and a **No-fly** label. Normal areas keep their existing appearance.
+Apply, renaming, advisory edits, Redraw, Undo corner, and mission copies retain the
+flag. The optional JSON `no_fly` field accepts only a boolean; absent or `false`
+means a normal area. Unknown fields or invalid flag values remain read-only.
+Saving a document containing this field requires `mission_no_fly_areas`, including
+an explicit `false` because older backends reject unknown area fields. A new
+normal area omits the field.
+
+Routes that conflict with a no-fly footprint remain saveable for later correction.
+DCLink owns Start/Continue admission checks for planned point/leg conflicts.
+With a no-fly footprint, horizontal `copter/move_forward` commands (including
+negative distances) and native autopilot RTL cannot be checked and prevent
+admission. Vertical and rotation commands freeze XY and remain eligible.
+This does not add in-flight checking or avoidance.
+Area conditions still select a chain at its trigger:
+leaving the area after a match does not cancel the remaining steps.
 
 An optional advisory appears in the Fly View **DCLink Mission** popup while
 the aircraft is inside the area on an active run. To scope an action to that

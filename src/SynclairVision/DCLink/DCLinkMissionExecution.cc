@@ -15,6 +15,7 @@ namespace {
 constexpr int RUN_STATUS_MAX_AGE_MS = 3500;
 constexpr int RUN_STATUS_PRIORITY_AGE_MS = 2500;
 constexpr int MAX_HISTORY_EVENTS = 8;
+constexpr double MAX_EXACT_JSON_INTEGER = 9007199254740991.0;
 const QString START = QStringLiteral("missions.start");
 const QString RESUME = QStringLiteral("missions.resume");
 const QString RESUME_PREVIEW = QStringLiteral("missions.resume_preview");
@@ -27,9 +28,67 @@ const QStringList TERMINAL_STATES = {QStringLiteral("completed"), QStringLiteral
                                      QStringLiteral("rejected"), QStringLiteral("interrupted"),
                                      QStringLiteral("failed")};
 
+bool validUuid(const QVariant& value);
+
 QString explainReason(const QString& reason, const QVariantMap& data = {})
 {
     using Editor = DCLinkMissionEditor;
+    if (reason == QStringLiteral("no_fly_area_contains_point") ||
+        reason == QStringLiteral("no_fly_area_intersects_leg") ||
+        reason == QStringLiteral("no_fly_command_uncertifiable") ||
+        reason == QStringLiteral("no_fly_rtl_uncertifiable")) {
+        const QJsonObject details = QJsonObject::fromVariantMap(data);
+        const QString name = details.value(QStringLiteral("area_name")).toString();
+        QString area = DCLinkMissionJson::validAreaName(name) ? Editor::tr("no-fly area “%1”").arg(name)
+                                                             : Editor::tr("a no-fly area");
+        if (validUuid(data.value(QStringLiteral("area_id")))) {
+            area += QStringLiteral(" (%1)").arg(data.value(QStringLiteral("area_id")).toString());
+        }
+        const auto pointLabel = [](const QJsonObject& point) {
+            const QString type = point.value(QStringLiteral("type")).toString();
+            if (type == QStringLiteral("current_position")) {
+                return Editor::tr("the current aircraft position");
+            }
+            const int number = point.value(QStringLiteral("waypoint_number")).toInt(-1);
+            QString label = number >= 1 && number <= 1000 ? Editor::tr("waypoint %1").arg(number)
+                                                          : Editor::tr("a planned point");
+            if (type == QStringLiteral("finish_waypoint_one")) {
+                label = Editor::tr("the final return to waypoint 1");
+            }
+            if (validUuid(point.value(QStringLiteral("waypoint_id")).toVariant())) {
+                label += QStringLiteral(" (%1)").arg(point.value(QStringLiteral("waypoint_id")).toString());
+            }
+            const int visit = point.value(QStringLiteral("visit_number")).toInt(-1);
+            return visit >= 1 && visit <= 1000 ? Editor::tr("%1, visit %2").arg(label).arg(visit) : label;
+        };
+        if (reason == QStringLiteral("no_fly_area_contains_point")) {
+            return Editor::tr("Cannot start or continue: %1 is inside %2. Update the planned route.")
+                .arg(pointLabel(details.value(QStringLiteral("blocked_point")).toObject()), area);
+        }
+        if (reason == QStringLiteral("no_fly_area_intersects_leg")) {
+            const QJsonObject leg = details.value(QStringLiteral("blocked_leg")).toObject();
+            return Editor::tr("Cannot start or continue: the planned leg from %1 to %2 crosses %3.")
+                .arg(pointLabel(leg.value(QStringLiteral("from")).toObject()),
+                     pointLabel(leg.value(QStringLiteral("to")).toObject()), area);
+        }
+        if (reason == QStringLiteral("no_fly_rtl_uncertifiable")) {
+            return Editor::tr("Autopilot RTL cannot be checked against %1. Choose a checkable finish action.")
+                .arg(area);
+        }
+        const QString command = details.value(QStringLiteral("command_id")).toString();
+        const int ruleNumber = details.value(QStringLiteral("rule_number")).toInt(-1);
+        const int actionIndex = details.value(QStringLiteral("action_index")).toInt(-1);
+        QString rule = ruleNumber >= 1 && ruleNumber <= DCLinkMissionJson::MAX_RULES
+            ? Editor::tr("rule %1").arg(ruleNumber) : Editor::tr("a rule");
+        if (validUuid(data.value(QStringLiteral("rule_id")))) {
+            rule += QStringLiteral(" (%1)").arg(data.value(QStringLiteral("rule_id")).toString());
+        }
+        if (actionIndex >= 1 && actionIndex <= DCLinkMissionJson::MAX_RULE_ACTIONS) {
+            rule = Editor::tr("%1, step %2").arg(rule).arg(actionIndex);
+        }
+        return Editor::tr("Command %1 in %2 cannot be checked against %3, including backward movement.")
+            .arg(DCLinkMissionJson::validCommandId(command) ? command : Editor::tr("movement"), rule, area);
+    }
     if (reason == QStringLiteral("vehicle_unavailable") || reason == QStringLiteral("vehicle_heartbeat_unavailable")) {
         return Editor::tr("Waiting for the aircraft heartbeat.");
     }
@@ -168,7 +227,7 @@ bool integral(const QJsonValue& field, double minimum, double maximum)
 
 QString historyTime(const QJsonValue& elapsed)
 {
-    const quint64 seconds = elapsed.toVariant().toULongLong();
+    const qint64 seconds = elapsed.toInteger();
     return QStringLiteral("+%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
 }
 
@@ -183,7 +242,7 @@ bool validObservation(const QJsonObject& event)
     const QJsonValue visit = event.value(QStringLiteral("visit_number"));
     if (!DCLinkMissionJson::isObservationAction(type) || !validUuid(ruleId.toVariant()) ||
         !integral(actionIndex, 1, DCLinkMissionJson::MAX_RULE_ACTIONS) ||
-        !integral(event.value(QStringLiteral("elapsed_s")), 0, 4294967295.0) ||
+        !integral(event.value(QStringLiteral("elapsed_s")), 0, MAX_EXACT_JSON_INTEGER) ||
         !latitude.isDouble() || !longitude.isDouble() || !altitude.isDouble() ||
         !std::isfinite(latitude.toDouble()) || std::abs(latitude.toDouble()) > 90 ||
         !std::isfinite(longitude.toDouble()) || std::abs(longitude.toDouble()) > 180 ||
@@ -298,7 +357,7 @@ QVariantMap historyEntry(const QJsonObject& event, int waypointCount)
     const bool matched = outcome == QStringLiteral("matched");
     if ((!arrival && !legStart && !legProgress) || (!matched && outcome != QStringLiteral("skipped")) ||
         !integral(waypoint, 1, waypointCount - (arrival ? 0 : 1)) ||
-        !integral(rule, 1, DCLinkMissionJson::MAX_RULES) || !integral(elapsed, 0, 4294967295.0) ||
+        !integral(rule, 1, DCLinkMissionJson::MAX_RULES) || !integral(elapsed, 0, MAX_EXACT_JSON_INTEGER) ||
         (!percent.isUndefined() && (!legProgress || !integral(percent, 0, 100))) ||
         (!classId.isUndefined() && !integral(classId, 0, 32767)) ||
         (!classLabel.isUndefined() &&
@@ -516,7 +575,7 @@ QString DCLinkMissionEditor::startReason() const
         return tr("A mission is already in progress.");
     }
     if (!_executionStatus.value(QStringLiteral("ready")).toBool()) {
-        return explainReason(_executionStatus.value(QStringLiteral("reason")).toString());
+        return explainReason(_executionStatus.value(QStringLiteral("reason")).toString(), _executionStatus);
     }
     return {};
 }
@@ -566,14 +625,14 @@ QString DCLinkMissionEditor::runText() const
             if (type == QStringLiteral("wait") && integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS)) {
                 details = tr("Waiting · %1 s · %2").arg(remaining.toInt()).arg(details);
             } else if (type == QStringLiteral("observe") &&
-                       integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS + 10)) {
-                details = tr("Loitering · %1 s · %2").arg(remaining.toInt()).arg(details);
+                       integral(remaining, 0, qint64(DCLinkMissionJson::MAX_TIMED_STEP_SECONDS) + 10)) {
+                details = tr("Loitering · %1 s · %2").arg(remaining.toInteger()).arg(details);
             } else if (type == QStringLiteral("mark_sighting") && integral(remaining, 0, 3)) {
                 details = tr("Marking sighting · %1").arg(details);
             } else if (type == QStringLiteral("capture_image") && integral(remaining, 0, 8)) {
                 details = tr("Capturing image · %1").arg(details);
             } else if (type == QStringLiteral("command") &&
-                       integral(remaining, 0, DCLinkMissionJson::MAX_COMMAND_STEP_SECONDS)) {
+                       integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS)) {
                 const QString id = event.value(QStringLiteral("command_id")).toString();
                 if (DCLinkMissionJson::validCommandId(id)) {
                     QString label = tr("Mission command");
@@ -584,7 +643,9 @@ QString DCLinkMissionEditor::runText() const
                             break;
                         }
                     }
-                    const QJsonValue heading = event.value(QStringLiteral("heading_deg"));
+                    const QJsonObject settings = event.value(QStringLiteral("command_settings")).toObject();
+                    const QJsonValue heading = event.value(QStringLiteral("heading_deg")).isUndefined()
+                        ? settings.value(QStringLiteral("heading_deg")) : event.value(QStringLiteral("heading_deg"));
                     if (id == DCLinkMissionJson::TURN_TO_HEADING && integral(heading, 0, 359)) {
                         label = tr("Turning to %1°").arg(heading.toInt());
                     }
@@ -598,7 +659,7 @@ QString DCLinkMissionEditor::runText() const
     } else if (state == QStringLiteral("canceled")) {
         details = tr("Canceled");
     } else {
-        details = explainReason(reason);
+        details = explainReason(reason, _run);
         if (state != QStringLiteral("stopping")) {
             details = tr("Stopped · %1").arg(details);
         }
