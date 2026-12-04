@@ -14,6 +14,14 @@ Item {
     width:  parent.width
     height: ScreenTools.toolbarHeight
 
+    property bool showToolbarControls: true
+    readonly property bool toolbarControlsVisible: visible && showToolbarControls
+    readonly property real occupiedHeight: {
+        if (toolbarControlsVisible)
+            return height
+        return guidedActionConfirm.visible ? guidedActionMessageDisplay.y + guidedActionMessageDisplay.height : 0
+    }
+
     property var    _activeVehicle:     QGroundControl.multiVehicleManager.activeVehicle
     property bool   _communicationLost: _activeVehicle ? _activeVehicle.vehicleLinkManager.communicationLost : false
     property color  _mainStatusBGColor: qgcPal.brandPrimary
@@ -27,8 +35,10 @@ Item {
     QGCPalette { id: qgcPal }
 
     QGCFlickable {
+        id:                 toolbarFlickable
         anchors.fill:       parent
         contentWidth:       toolBarLayout.width
+        enabled:            control.showToolbarControls || guidedActionConfirm.visible
         flickableDirection: Flickable.HorizontalFlick
 
         Row {
@@ -40,6 +50,7 @@ Item {
                 id:     leftPanel
                 width:  leftPanelLayout.implicitWidth
                 height: parent.height
+                visible: control.showToolbarControls
 
                 // Gradient background behind Q button and main status indicator
                 Rectangle {
@@ -106,13 +117,20 @@ Item {
             }
             Item {
                 id:     centerPanel
-                // center panel takes up all remaining space in toolbar between left and right panels
-                width:  Math.max(guidedActionConfirm.visible ? guidedActionConfirm.width : 0, control.width - (leftPanel.width + rightPanel.width))
+                readonly property real sidePanelsWidth: control.showToolbarControls
+                    ? leftPanel.width + rightPanel.width : 0
+                width: Math.max(guidedActionConfirm.visible ? guidedActionConfirm.width : 0,
+                                control.width - sidePanelsWidth)
                 height: parent.height
 
                 Rectangle {
-                    anchors.fill:   parent
-                    color:          qgcPal.windowTransparent
+                    anchors.centerIn: parent
+                    width: control.showToolbarControls ? parent.width
+                        : Math.min(parent.width, guidedActionConfirm.width + control._leftRightMargin * 2)
+                    height: parent.height
+                    radius: control.showToolbarControls ? 0 : ScreenTools.defaultBorderRadius
+                    color: qgcPal.windowTransparent
+                    visible: control.showToolbarControls || guidedActionConfirm.visible
                 }
 
                 GuidedActionConfirm {
@@ -129,6 +147,7 @@ Item {
                 id:     rightPanel
                 width:  flyViewIndicators.width
                 height: parent.height
+                visible: control.showToolbarControls
 
                 Rectangle {
                     anchors.fill:   parent
@@ -149,7 +168,8 @@ Item {
         id:                         guidedActionMessageDisplay
         anchors.top:                control.bottom
         anchors.topMargin:          _margins
-        x:                          control.mapFromItem(guidedActionConfirm.parent, guidedActionConfirm.x, 0).x + (guidedActionConfirm.width - guidedActionMessageDisplay.width) / 2
+        x:                          centerPanel.x + guidedActionConfirm.x - toolbarFlickable.contentX
+                                    + (guidedActionConfirm.width - width) / 2
         width:                      messageLabel.contentWidth + (_margins * 2)
         height:                     messageLabel.contentHeight + (_margins * 2)
         color:                      qgcPal.windowTransparent
@@ -183,5 +203,6 @@ Item {
 
     ParameterDownloadProgress {
         anchors.fill: parent
+        visible: control.showToolbarControls
     }
 }

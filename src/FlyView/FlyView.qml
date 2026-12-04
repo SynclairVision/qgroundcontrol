@@ -70,7 +70,7 @@ Item {
 
     QGCToolInsets {
         id:                     _toolInsets
-        topEdgeLeftInset:       toolbar.height
+        topEdgeLeftInset:       toolbar.occupiedHeight
         topEdgeCenterInset:     topEdgeLeftInset
         topEdgeRightInset:      topEdgeLeftInset
         leftEdgeBottomInset:    _pipView.leftEdgeBottomInset
@@ -118,7 +118,7 @@ Item {
                 pipView:                _pipView
                 pipMode:                !_mainWindowIsMap
                 toolInsets:             customOverlay.totalToolInsets
-                toolInsetsTopOffset:    toolbar.height + _widgetMargin
+                toolInsetsTopOffset:    toolbar.occupiedHeight + _widgetMargin
                 mapName:                "FlightDisplayView"
                 enabled:                !_is3DMode
                 visible:                !_is3DMode
@@ -157,7 +157,7 @@ Item {
             anchors.left:           parent.left
             anchors.right:          guidedValueSlider.visible ? guidedValueSlider.left : parent.right
             anchors.margins:        _widgetMargin
-            anchors.topMargin:      toolbar.height + _widgetMargin
+            anchors.topMargin:      toolbar.occupiedHeight + _widgetMargin
             z:                      _fullItemZorder + 2
             parentToolInsets:       _toolInsets
             mapControl:             _mapControl
@@ -199,7 +199,7 @@ Item {
             anchors.right:      parent.right
             anchors.top:        parent.top
             anchors.bottom:     parent.bottom
-            anchors.topMargin:  toolbar.height
+            anchors.topMargin:  toolbar.occupiedHeight
             z:                  QGroundControl.zOrderTopMost
             visible:            false
         }

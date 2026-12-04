@@ -35,9 +35,10 @@ The default profiles target DigiView hosts at `192.168.4.60` and `192.168.4.126`
 ### 2.1 HUD and toolbar
 
 * **HUD**
-  * Shows or hides the SynclairVision heads-up display.
+  * Shows or hides the SynclairVision heads-up display, including the DCLink status strip and top toolbar.
 * **Toolbar**
-  * Shows or hides the top toolbar.
+  * Shows or hides the top toolbar while the HUD is on. Hiding it moves the DCLink status strip and
+    flight controls up. Takeoff and Return still display their confirmation controls.
 * **SynclairVision overlay**
   * Enables or disables the SynclairVision operator overlay.
 * **Lock controls**
@@ -95,11 +96,12 @@ Per-view overlays are available for the active camera.
 
 ### 2.6 DCLink pilot commands
 
-With the SynclairVision overlay enabled, a compact status strip stays visible
+With the SynclairVision overlay and HUD enabled, a compact status strip is visible
 above the command panel on the map and over the main video view. It shows the
 DCLink connection, current command, target state, and navigation source and health.
-It wraps to additional rows on smaller displays. Status remains visible when
-the command panel is collapsed; the strip itself does not issue commands.
+It fits the displayed text and wraps to additional rows on smaller displays.
+Status remains visible when the command panel is collapsed. Select **DCLink**
+in the strip to view connection and command details.
 Missing or stale DCLink status shows unavailable values. Navigation health
 reports DCLink's status and does not indicate who controls the aircraft.
 Enabling the overlay preserves the current map/video layout, including when
