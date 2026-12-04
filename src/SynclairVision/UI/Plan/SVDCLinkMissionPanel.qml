@@ -31,6 +31,8 @@ Rectangle {
     readonly property bool drawingArea: missionAreas.drawing
     readonly property string editingAreaId: missionAreas.editingId
     readonly property var areaOutline: missionAreas.outline
+    readonly property bool areaNoFly: missionAreas.noFly
+    readonly property string areaName: missionAreas.areaName
     readonly property var ruleMapFocus: missionRules.mapFocus
     readonly property var editor: SVBackend.missionEditor
     required property var editorMap
@@ -482,7 +484,7 @@ Rectangle {
                 id: missionRules
 
                 Layout.fillWidth: true
-                visible: root.editor.hasDraft && !root.editor.readOnly
+                visible: root.editor.hasDraft
                 editor: root.editor
                 editingArea: missionAreas.editing
 

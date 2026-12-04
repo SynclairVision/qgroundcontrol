@@ -56,15 +56,62 @@ bool validText(const QString& message, int limit)
     return true;
 }
 
+QString commandSettingKey(const QString& id)
+{
+    if (id == QStringLiteral("copter/move_forward") || id == QStringLiteral("copter/move_up") ||
+        id == QStringLiteral("copter/move_down")) {
+        return QStringLiteral("STEP_M");
+    }
+    if (id == QStringLiteral("copter/rotate_left")) {
+        return QStringLiteral("STEP_DEG");
+    }
+    return id == TURN_TO_HEADING ? QStringLiteral("heading_deg") : QString();
+}
+
+bool supportedCommand(const QString& id)
+{
+    return id == QStringLiteral("copter/rotate_north") || !commandSettingKey(id).isEmpty();
+}
+
+bool validCommandAction(const QJsonObject& action)
+{
+    const QString id = action.value(QStringLiteral("command_id")).toString();
+    if (!supportedCommand(id)) {
+        return false;
+    }
+    QJsonObject base = action;
+    const QJsonValue settings = base.take(QStringLiteral("command_settings"));
+    const QJsonValue timeout = base.take(QStringLiteral("timeout_s"));
+    const QJsonValue heading = base.take(QStringLiteral("heading_deg"));
+    if (!hasKeys(base, {QStringLiteral("type"), QStringLiteral("command_id")}) ||
+        (!timeout.isUndefined() && !validInteger(timeout, 1, MAX_TIMED_STEP_SECONDS)) ||
+        (!heading.isUndefined() && (id != TURN_TO_HEADING || !validInteger(heading, 0, 359)))) {
+        return false;
+    }
+    if (settings.isUndefined()) {
+        return true;
+    }
+    if (!settings.isObject()) {
+        return false;
+    }
+    const QJsonObject values = settings.toObject();
+    const QString key = commandSettingKey(id);
+    if (key.isEmpty()) {
+        return values.isEmpty();
+    }
+    if (values.isEmpty()) {
+        return id != TURN_TO_HEADING || !heading.isUndefined();
+    }
+    const QJsonValue value = values.value(key);
+    return hasKeys(values, {key}) && value.isDouble() && std::isfinite(value.toDouble()) &&
+           (id != TURN_TO_HEADING || (heading.isUndefined() && validInteger(value, 0, 359)));
+}
+
 bool supportsAction(const QJsonObject& action)
 {
     const QString type = action.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("command")) {
-        QJsonObject fields = action;
-        if (fields.value(QStringLiteral("command_id")).toString() == TURN_TO_HEADING) {
-            fields.remove(QStringLiteral("heading_deg"));
-        }
-        return hasKeys(fields, {QStringLiteral("type"), QStringLiteral("command_id")});
+        return validCommandAction(action);
     }
     return (type == QStringLiteral("notify") && hasKeys(action, {QStringLiteral("type"), QStringLiteral("text")})) ||
            ((type == QStringLiteral("wait") || type == QStringLiteral("observe")) &&
@@ -134,7 +181,9 @@ bool supportsArea(const QJsonObject& area)
 {
     QJsonObject base = area;
     base.remove(QStringLiteral("advisory"));
+    const QJsonValue noFly = base.take(QStringLiteral("no_fly"));
     return hasKeys(base, {QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("vertices")}) &&
+           (noFly.isUndefined() || noFly.isBool()) &&
            area.value(QStringLiteral("vertices")).isArray();
 }
 
@@ -347,14 +396,6 @@ QString validateActions(const QJsonArray& actions, bool arrival)
                 return QObject::tr(
                     "Use 1–100 characters in each message, without surrounding spaces or line breaks.");
             }
-        } else if (type == QStringLiteral("command")) {
-            if (!validCommandId(action.value(QStringLiteral("command_id")).toString())) {
-                return QObject::tr("Choose a valid mission command.");
-            }
-            const QJsonValue heading = action.value(QStringLiteral("heading_deg"));
-            if (!heading.isUndefined() && !validInteger(heading, 0, 359)) {
-                return QObject::tr("Enter a whole heading from 0 to 359 degrees, or leave it blank for north.");
-            }
         } else if (type == QStringLiteral("wait") || type == QStringLiteral("observe")) {
             if (type == QStringLiteral("wait") && !arrival) {
                 return QObject::tr("Wait steps can only be used at waypoint arrivals.");
@@ -365,6 +406,59 @@ QString validateActions(const QJsonArray& actions, bool arrival)
         }
     }
     return {};
+}
+
+bool requiresExtendedDurations(const QJsonObject& document)
+{
+    const QJsonArray waypoints = document.value(QStringLiteral("waypoints")).toArray();
+    QHash<QString, qsizetype> waypointIndices;
+    for (qsizetype i = 0; i < waypoints.size(); ++i) {
+        waypointIndices.insert(waypoints.at(i).toObject().value(QStringLiteral("id")).toString(), i);
+    }
+    qint64 totalSeconds = 0;
+    const auto exceedsLegacyTiming = [&totalSeconds](const QJsonArray& actions, qint64 passes) {
+        for (const auto& value : actions) {
+            const QJsonObject action = value.toObject();
+            const QString type = action.value(QStringLiteral("type")).toString();
+            if (type != QStringLiteral("wait") && type != QStringLiteral("observe")) {
+                continue;
+            }
+            const qint64 seconds = action.value(QStringLiteral("duration_s")).toInt();
+            totalSeconds += passes * seconds;
+            if (seconds > 60 || totalSeconds > 300) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (exceedsLegacyTiming(document.value(QStringLiteral("actions")).toArray(), 1)) {
+        return true;
+    }
+    const QJsonArray repeats = document.value(QStringLiteral("repeat_sections")).toArray();
+    for (const auto& value : document.value(QStringLiteral("rules")).toArray()) {
+        const QJsonObject rule = value.toObject();
+        const QJsonObject trigger = rule.value(QStringLiteral("trigger")).toObject();
+        const bool arrival = trigger.value(QStringLiteral("type")) == QStringLiteral("waypoint_reached");
+        const QString anchor = trigger.value(arrival ? QStringLiteral("waypoint_id")
+                                                    : QStringLiteral("from_waypoint_id")).toString();
+        const qsizetype anchorIndex = waypointIndices.value(anchor, -1);
+        qint64 passes = 1;
+        for (const auto& repeatValue : repeats) {
+            const QJsonObject repeat = repeatValue.toObject();
+            const qsizetype first = waypointIndices.value(
+                repeat.value(QStringLiteral("first_waypoint_id")).toString(), -1);
+            const qsizetype last = waypointIndices.value(
+                repeat.value(QStringLiteral("last_waypoint_id")).toString(), -1);
+            if (first <= anchorIndex && (arrival ? anchorIndex <= last : anchorIndex < last)) {
+                passes = repeat.value(QStringLiteral("passes")).toInt();
+                break;
+            }
+        }
+        if (exceedsLegacyTiming(rule.value(QStringLiteral("actions")).toArray(), passes)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool validBehaviorName(const QString& name)
@@ -478,13 +572,88 @@ QVariantList compatibleCommands(const QJsonObject& capabilities)
         const QJsonObject command = entry.toObject();
         const QString id = command.value(QStringLiteral("id")).toString();
         const QString label = command.value(QStringLiteral("label")).toString();
-        if (!validCommandId(id) || ids.contains(id) || !validText(label, 80)) {
+        if (!supportedCommand(id) || ids.contains(id) || !validText(label, 80)) {
             return {};
         }
         ids.insert(id);
         choices.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("label"), label}});
     }
     return choices;
+}
+
+QVariantMap compatibleCommandSettings(const QJsonObject& capabilities)
+{
+    const QJsonArray features = capabilities.value(QStringLiteral("features")).toArray();
+    const QJsonValue metadata = capabilities.value(QStringLiteral("mission_command_settings"));
+    if (!features.contains(QJsonValue(QStringLiteral("mission_command_settings"))) || !metadata.isObject()) {
+        return {};
+    }
+    const QJsonObject entries = metadata.toObject();
+    const auto validDescriptor = [](const QJsonObject& descriptor, const QString& type, const QString& unit) {
+        if (!hasKeys(descriptor, {QStringLiteral("type"), QStringLiteral("default"), QStringLiteral("min"),
+                                  QStringLiteral("max"), QStringLiteral("unit"), QStringLiteral("required")}) ||
+            descriptor.value(QStringLiteral("type")) != type ||
+            descriptor.value(QStringLiteral("unit")) != unit ||
+            !descriptor.value(QStringLiteral("required")).isBool()) {
+            return false;
+        }
+        const auto numericFields = {QStringLiteral("default"), QStringLiteral("min"), QStringLiteral("max")};
+        if (!std::ranges::all_of(numericFields, [&descriptor](const QString& field) {
+                const QJsonValue value = descriptor.value(field);
+                return value.isNull() || (value.isDouble() && std::isfinite(value.toDouble()));
+            })) {
+            return false;
+        }
+        const QJsonValue minimum = descriptor.value(QStringLiteral("min"));
+        const QJsonValue maximum = descriptor.value(QStringLiteral("max"));
+        const QJsonValue fallback = descriptor.value(QStringLiteral("default"));
+        return (minimum.isNull() || maximum.isNull() || minimum.toDouble() <= maximum.toDouble()) &&
+               (fallback.isNull() || ((minimum.isNull() || fallback.toDouble() >= minimum.toDouble()) &&
+                                      (maximum.isNull() || fallback.toDouble() <= maximum.toDouble())));
+    };
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+        const QString id = it.key();
+        const QJsonObject entry = it.value().toObject();
+        const QJsonObject settings = entry.value(QStringLiteral("settings")).toObject();
+        const QJsonObject timeout = entry.value(QStringLiteral("timeout_s")).toObject();
+        if (!supportedCommand(id) || !hasKeys(entry, {QStringLiteral("settings"), QStringLiteral("timeout_s")}) ||
+            !entry.value(QStringLiteral("settings")).isObject() ||
+            !validDescriptor(timeout, QStringLiteral("integer"), QStringLiteral("s")) ||
+            timeout.value(QStringLiteral("default")) != QJsonValue(MAX_COMMAND_STEP_SECONDS) ||
+            timeout.value(QStringLiteral("min")) != QJsonValue(1) ||
+            timeout.value(QStringLiteral("max")) != QJsonValue(MAX_TIMED_STEP_SECONDS) ||
+            timeout.value(QStringLiteral("required")) != QJsonValue(false)) {
+            return {};
+        }
+        const QString key = commandSettingKey(id);
+        if (key.isEmpty()) {
+            if (!settings.isEmpty()) {
+                return {};
+            }
+            continue;
+        }
+        const QJsonObject descriptor = settings.value(key).toObject();
+        const bool heading = id == TURN_TO_HEADING;
+        const QString unit = key == QStringLiteral("STEP_M") ? QStringLiteral("m") : QStringLiteral("deg");
+        const QJsonValue fallback = heading ? QJsonValue(QJsonValue::Null)
+            : QJsonValue(id == QStringLiteral("copter/move_forward") ? 5
+                         : id == QStringLiteral("copter/rotate_left") ? 20 : 1);
+        if (!hasKeys(settings, {key}) || !validDescriptor(descriptor, QStringLiteral("number"), unit) ||
+            descriptor.value(QStringLiteral("default")) != fallback ||
+            descriptor.value(QStringLiteral("required")) != QJsonValue(heading) ||
+            descriptor.value(QStringLiteral("min")) != (heading ? QJsonValue(0) : QJsonValue(QJsonValue::Null)) ||
+            descriptor.value(QStringLiteral("max")) != (heading ? QJsonValue(359) : QJsonValue(QJsonValue::Null))) {
+            return {};
+        }
+    }
+    return entries.toVariantMap();
+}
+
+bool commandNeedsSettings(const QJsonObject& action)
+{
+    const QString id = action.value(QStringLiteral("command_id")).toString();
+    return action.contains(QStringLiteral("command_settings")) || action.contains(QStringLiteral("timeout_s")) ||
+           (id != QStringLiteral("copter/rotate_north") && id != TURN_TO_HEADING);
 }
 
 bool validRuleNotification(const QJsonValue& value)
@@ -567,7 +736,6 @@ QString validateMission(const QJsonObject& mission)
         return QObject::tr("A mission can contain at most 500 repeat sections.");
     }
     QList<int> waypointPasses(index, 1);
-    QList<int> legPasses(index, 1);
     int totalVisits = index;
     for (const auto& value : repeats) {
         const QJsonObject repeat = value.toObject();
@@ -588,9 +756,6 @@ QString validateMission(const QJsonObject& mission)
                 return QObject::tr("Repeat sections cannot overlap or share an endpoint.");
             }
             waypointPasses[i] = passes;
-            if (i < last) {
-                legPasses[i] = passes;
-            }
         }
         totalVisits += (last - first + 1) * (passes - 1);
         if (totalVisits > 1000) {
@@ -619,7 +784,6 @@ QString validateMission(const QJsonObject& mission)
         return QObject::tr("A mission can contain at most %1 rules.").arg(MAX_RULES);
     }
     QSet<QString> ruleIds;
-    int totalWait = 0;
     for (qsizetype i = 0; i < rules.size(); ++i) {
         const QJsonObject rule = rules.at(i).toObject();
         const QString ruleError = validateRule(rule, route.toArray(), checkedAreaIds);
@@ -631,18 +795,6 @@ QString validateMission(const QJsonObject& mission)
             return QObject::tr("Rule %1 has a repeated identity.").arg(i + 1);
         }
         ruleIds.insert(id);
-        const QJsonObject trigger = rule.value(QStringLiteral("trigger")).toObject();
-        const bool arrival = trigger.value(QStringLiteral("type")) == QStringLiteral("waypoint_reached");
-        const QString anchor = trigger.value(arrival ? QStringLiteral("waypoint_id")
-                                                    : QStringLiteral("from_waypoint_id")).toString();
-        const int anchorIndex = waypointIndices.value(anchor, -1);
-        const int passes = arrival ? waypointPasses.value(anchorIndex, 1) : legPasses.value(anchorIndex, 1);
-        for (const auto& action : rule.value(QStringLiteral("actions")).toArray()) {
-            totalWait += passes * action.toObject().value(QStringLiteral("duration_s")).toInt();
-        }
-    }
-    if (totalWait > 300) {
-        return QObject::tr("Wait and loiter steps, including repeat passes, may total at most 300 seconds.");
     }
     if (QJsonDocument(mission).toJson(QJsonDocument::Compact).size() > 262144) {
         return QObject::tr("The mission exceeds the DCLink document size limit.");

@@ -136,6 +136,12 @@ QVariantList DCLinkMissionEditor::missionCommands() const
                    : QVariantList{};
 }
 
+QVariantMap DCLinkMissionEditor::missionCommandSettings() const
+{
+    return fresh() ? DCLinkMissionJson::compatibleCommandSettings(QJsonObject::fromVariantMap(_client->capabilities()))
+                   : QVariantMap{};
+}
+
 QString DCLinkMissionEditor::missionId() const
 {
     return _draft().value(QStringLiteral("mission_id")).toString();
@@ -238,6 +244,17 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
         !features.contains(QStringLiteral("mission_repeat_sections"))) {
         return tr("Update DCLink to save repeat sections.");
     }
+    if (!features.contains(QStringLiteral("mission_extended_durations")) &&
+        DCLinkMissionJson::requiresExtendedDurations(document)) {
+        return tr("Update DCLink to save durations over 60 seconds or a repeat-weighted total over 300 seconds.");
+    }
+    const QJsonArray missionAreas = document.value(QStringLiteral("areas")).toArray();
+    if (!features.contains(QStringLiteral("mission_no_fly_areas")) &&
+        std::ranges::any_of(missionAreas, [](const QJsonValue& value) {
+            return value.toObject().contains(QStringLiteral("no_fly"));
+        })) {
+        return tr("Update DCLink to save no-fly area settings.");
+    }
 
     QJsonArray actions = document.value(QStringLiteral("actions")).toArray();
     for (const QJsonValue& rule : document.value(QStringLiteral("rules")).toArray()) {
@@ -251,12 +268,17 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
         compatibleIds.insert(command.toMap().value(QStringLiteral("id")).toString());
     }
     const bool observationSupported = observationActionsAvailable();
+    const QVariantMap commandSettings = missionCommandSettings();
     for (const QJsonValue& action : actions) {
         const QJsonObject step = action.toObject();
         const QString type = step.value(QStringLiteral("type")).toString();
         if (type == QStringLiteral("command") &&
             !compatibleIds.contains(step.value(QStringLiteral("command_id")).toString())) {
             return tr("A rule command is unavailable on this DCLink. Edit the step or connect a compatible DCLink.");
+        }
+        if (type == QStringLiteral("command") && DCLinkMissionJson::commandNeedsSettings(step) &&
+            !commandSettings.contains(step.value(QStringLiteral("command_id")).toString())) {
+            return tr("Update DCLink to save this custom command, its settings, or its completion timeout.");
         }
         if (DCLinkMissionJson::isObservationAction(type) && !observationSupported) {
             return tr("Update DCLink to save observation actions.");
@@ -799,7 +821,7 @@ void DCLinkMissionEditor::_mutate(const QString& action, const QVariantMap& payl
 }
 
 QString DCLinkMissionEditor::applyArea(const QString& id, const QString& name, const QVariantList& vertices,
-                                      const QString& advisory)
+                                      const QString& advisory, bool noFly)
 {
     if (!canEdit()) {
         return tr("This mission cannot be edited right now.");
@@ -819,6 +841,9 @@ QString DCLinkMissionEditor::applyArea(const QString& id, const QString& name, c
                      {QStringLiteral("vertices"), vertices}};
     if (!advisory.isEmpty()) {
         area.insert(QStringLiteral("advisory"), advisory);
+    }
+    if (noFly || (entry != updated.end() && entry->toMap().contains(QStringLiteral("no_fly")))) {
+        area.insert(QStringLiteral("no_fly"), noFly);
     }
     const QString error = DCLinkMissionJson::validateArea(QJsonObject::fromVariantMap(area));
     if (!error.isEmpty()) {

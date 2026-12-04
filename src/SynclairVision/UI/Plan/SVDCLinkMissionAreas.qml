@@ -15,6 +15,8 @@ ColumnLayout {
     readonly property bool drawing: editing && _drawing
     readonly property string editingId: _editingId
     readonly property var outline: _vertices
+    readonly property bool noFly: noFlyCheck.checked
+    readonly property string areaName: nameField.text.trim()
     readonly property var _areas: editor.readOnly ? [] : editor.areas
     property string _editingEntry: ""
     property string _editingId: ""
@@ -29,6 +31,7 @@ ColumnLayout {
         _vertices = area ? Array.from(area.vertices) : []
         nameField.text = area?.name || qsTr("Area %1").arg(_areas.length + 1)
         advisoryField.text = area?.advisory || ""
+        noFlyCheck.checked = area?.no_fly === true
         _error = ""
     }
 
@@ -37,6 +40,7 @@ ColumnLayout {
         _editingId = ""
         _drawing = false
         _vertices = []
+        noFlyCheck.checked = false
         _error = ""
     }
 
@@ -55,7 +59,7 @@ ColumnLayout {
     function finish() {
         if (!editing || _editingEntry !== editor.currentEntry)
             return
-        _error = editor.applyArea(_editingId, nameField.text.trim(), _vertices, advisoryField.text.trim())
+        _error = editor.applyArea(_editingId, nameField.text.trim(), _vertices, advisoryField.text.trim(), noFly)
         if (!_error)
             cancel()
     }
@@ -110,6 +114,22 @@ ColumnLayout {
                 placeholderText: qsTr("Advisory while inside (optional)")
             }
 
+            QGCCheckBox {
+                id: noFlyCheck
+
+                Layout.fillWidth: true
+                enabled: root.editor.canEdit
+                text: qsTr("No-fly area (all altitudes)")
+            }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                visible: root.noFly
+                text: qsTr("Marks this footprint as forbidden for planned flight. No in-flight checking or avoidance.")
+                font.pointSize: ScreenTools.smallFontPointSize
+                wrapMode: Text.WordWrap
+            }
+
             RowLayout {
                 Layout.fillWidth: true
 
@@ -156,7 +176,9 @@ ColumnLayout {
 
                 QGCLabel {
                     Layout.fillWidth: true
-                    text: row.modelData.name
+                    text: row.modelData.no_fly === true
+                        ? qsTr("No-fly · %1").arg(row.modelData.name) : row.modelData.name
+                    color: row.modelData.no_fly === true ? palette.warningText : palette.text
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                 }

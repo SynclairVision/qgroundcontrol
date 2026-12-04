@@ -20,10 +20,12 @@ ColumnLayout {
     required property bool editingArea
     property bool expanded: false
     readonly property var mapFocus: focusForRule(_rules.find(rule => rule.id === _mapRuleId))
-    readonly property var _rules: editor.readOnly ? [] : (editor.mission.rules || [])
+    readonly property var _rules: typeof editor.mission.rules?.filter === "function"
+        ? editor.mission.rules.filter(rule => rule && rule.trigger && typeof rule.actions?.map === "function") : []
     readonly property var _waypoints: editor.waypoints
     readonly property var _areas: editor.areas
     readonly property var _commands: editor.missionCommands
+    readonly property var _commandSettings: editor.missionCommandSettings
     readonly property string _headingCommandId: "copter/rotate_heading"
     readonly property string _entry: editor.currentEntry
     readonly property bool _brokenReference: _rules.some(rule => triggerIndex(rule.trigger) < 0)
@@ -50,6 +52,8 @@ ColumnLayout {
     }
 
     function stepText(action) {
+        if (!action)
+            return qsTr("Unsupported step")
         if (action.type === "wait")
             return qsTr("Wait %1 s").arg(action.duration_s)
         if (action.type === "observe")
@@ -60,9 +64,10 @@ ColumnLayout {
             return qsTr("Capture image")
         if (action.type === "command") {
             const command = _commands.find(candidate => candidate.id === action.command_id)
-            if (command && command.id === _headingCommandId)
-                return qsTr("Turn to %1°").arg(action.heading_deg ?? 0)
-            return command?.label || qsTr("Unavailable command · %1").arg(action.command_id)
+            if (action.command_id === _headingCommandId)
+                return qsTr("Turn to %1°").arg(action.heading_deg ?? action.command_settings?.heading_deg ?? 0)
+            return command ? qsTr("%1 · %2").arg(command.label).arg(command.id)
+                : qsTr("Unavailable command · %1").arg(action.command_id)
         }
         return action.text ? qsTr("Show “%1”").arg(action.text) : qsTr("Show message")
     }
@@ -85,9 +90,9 @@ ColumnLayout {
             return qsTr("On reaching waypoint %1").arg(index + 1)
         if (trigger.type === "leg_started")
             return qsTr("Leaving waypoint %1 for %2").arg(index + 1).arg(index + 2)
-        if (trigger.position.type === "anywhere")
+        if (trigger.position?.type === "anywhere")
             return qsTr("Anywhere on leg %1 to %2").arg(index + 1).arg(index + 2)
-        return qsTr("At %1% of leg %2 to %3").arg(trigger.position.percent).arg(index + 1).arg(index + 2)
+        return qsTr("At %1% of leg %2 to %3").arg(trigger.position?.percent ?? "?").arg(index + 1).arg(index + 2)
     }
 
     function openRule(rule) {
@@ -104,7 +109,7 @@ ColumnLayout {
             const arrival = trigger.type === "waypoint_reached"
             focus.points = _waypoints.slice(index, index + (arrival ? 1 : 2))
             if (trigger.type === "leg_progress") {
-                focus.percent = trigger.position.percent ?? null
+                focus.percent = trigger.position?.percent ?? null
                 focus.label = focus.percent === null ? "" : qsTr("%1%").arg(focus.percent)
             } else {
                 focus.percent = 0
@@ -248,6 +253,14 @@ ColumnLayout {
                         }
                     }
 
+                    QGCLabel {
+                        Layout.fillWidth: true
+                        visible: root.editor.readOnly
+                        text: JSON.stringify(card.modelData.actions, null, 2)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
 
@@ -383,7 +396,8 @@ ColumnLayout {
                 && selection >= 0 && areaSelection >= 0 && steps.count > 0
 
             function appendStep() {
-                steps.append({ actionType: "notify", message: "", seconds: "5", commandId: "", heading: "" })
+                steps.append({ actionType: "notify", message: "", seconds: "5", commandId: "", heading: "",
+                               originalAction: "{}", settingEdits: "{}", timeoutText: "", legacyHeading: false })
             }
 
             function isSelectedClass(choice) {
@@ -398,27 +412,72 @@ ColumnLayout {
                 steps.clear()
                 for (const action of actions) {
                     steps.append({ actionType: action.type, message: action.text || "",
-                                   seconds: String(action.duration_s || 5), commandId: action.command_id || "",
-                                   heading: String(action.heading_deg ?? "") })
+                                   seconds: String(action.duration_s ?? 5), commandId: action.command_id || "",
+                                   heading: String(action.heading_deg ?? ""), originalAction: JSON.stringify(action),
+                                   settingEdits: "{}", timeoutText: String(action.timeout_s ?? ""),
+                                   legacyHeading: action.command_id === root._headingCommandId
+                                       && (action.heading_deg !== undefined || action.command_settings === undefined) })
                 }
+            }
+
+            function settingText(index, key) {
+                const step = steps.get(index)
+                const edits = JSON.parse(step.settingEdits)
+                if (edits[key] !== undefined)
+                    return edits[key]
+                return String(JSON.parse(step.originalAction).command_settings?.[key] ?? "")
+            }
+
+            function editSetting(index, key, text) {
+                const edits = JSON.parse(steps.get(index).settingEdits)
+                edits[key] = text
+                steps.setProperty(index, "settingEdits", JSON.stringify(edits))
+            }
+
+            function chooseAction(index, type, commandId) {
+                const step = steps.get(index)
+                if (type !== step.actionType || commandId !== step.commandId) {
+                    steps.set(index, { originalAction: "{}", settingEdits: "{}", timeoutText: "", heading: "",
+                                      legacyHeading: commandId === root._headingCommandId
+                                          && !root._commandSettings[commandId] })
+                }
+                steps.set(index, { actionType: type, commandId: commandId })
             }
 
             function stepActions() {
                 const actions = []
                 for (let i = 0; i < steps.count; ++i) {
                     const step = steps.get(i)
+                    const action = JSON.parse(step.originalAction)
+                    action.type = step.actionType
                     if (step.actionType === "wait" || step.actionType === "observe") {
-                        actions.push({ type: step.actionType, duration_s: Number(step.seconds) })
+                        action.duration_s = Number(step.seconds)
                     } else if (step.actionType === "command") {
-                        const command = { type: "command", command_id: step.commandId }
-                        if (step.commandId === root._headingCommandId && step.heading !== "")
-                            command.heading_deg = Number(step.heading)
-                        actions.push(command)
+                        action.command_id = step.commandId
+                        if (step.commandId === root._headingCommandId && step.legacyHeading && step.heading !== "")
+                            action.heading_deg = Number(step.heading)
+                        else
+                            delete action.heading_deg
+                        const edits = JSON.parse(step.settingEdits)
+                        if (Object.keys(edits).length > 0
+                                || (step.commandId === root._headingCommandId && !step.legacyHeading)) {
+                            const settings = action.command_settings || {}
+                            for (const key of Object.keys(edits)) {
+                                if (edits[key] === "")
+                                    delete settings[key]
+                                else
+                                    settings[key] = Number(edits[key])
+                            }
+                            action.command_settings = settings
+                        }
+                        if (step.timeoutText !== "")
+                            action.timeout_s = Number(step.timeoutText)
+                        else
+                            delete action.timeout_s
                     } else if (step.actionType === "notify") {
-                        actions.push({ type: "notify", text: step.message })
-                    } else {
-                        actions.push({ type: step.actionType })
+                        action.text = step.message
                     }
+                    actions.push(action)
                 }
                 return actions
             }
@@ -435,8 +494,8 @@ ColumnLayout {
                     if (canAddObservations || observation.kind === currentAction)
                         options.push(observation)
                 }
-                for (const command of root._commands)
-                    options.push({ kind: "command", label: command.label, commandId: command.id })
+                if (root._commands.length > 0 || currentAction === "command")
+                    options.push({ kind: "command", label: qsTr("Custom command"), commandId: "" })
                 return options
             }
 
@@ -670,9 +729,16 @@ ColumnLayout {
                         required property string seconds
                         required property string commandId
                         required property string heading
+                        required property string originalAction
+                        required property string settingEdits
+                        required property string timeoutText
+                        required property bool legacyHeading
                         readonly property var actionChoices: dialog.actionChoices(actionType)
                         readonly property int actionSelection: actionChoices.findIndex(choice =>
-                            choice.kind === actionType && choice.commandId === commandId)
+                            choice.kind === actionType)
+                        readonly property var commandDescriptor: root._commandSettings[commandId] || null
+                        readonly property int commandSelection: root._commands.findIndex(command =>
+                            command.id === commandId)
 
                         Layout.fillWidth: true
 
@@ -692,11 +758,11 @@ ColumnLayout {
                                     ? qsTr("Unavailable command · %1").arg(stepRow.commandId) : ""
                                 onActivated: index => {
                                     const choice = stepRow.actionChoices[index]
-                                    if (choice)
-                                        steps.set(stepRow.index, { actionType: choice.kind,
-                                                                   commandId: choice.commandId,
-                                                                   heading: choice.commandId === stepRow.commandId
-                                                                     ? stepRow.heading : "" })
+                                    if (choice) {
+                                        const commandId = choice.kind === "command"
+                                            ? stepRow.commandId || root._commands[0]?.id || "" : ""
+                                        dialog.chooseAction(stepRow.index, choice.kind, commandId)
+                                    }
                                 }
                             }
 
@@ -720,6 +786,23 @@ ColumnLayout {
                             }
                         }
 
+                        QGCComboBox {
+                            Layout.fillWidth: true
+                            visible: stepRow.actionType === "command"
+                            Accessible.name: qsTr("Step %1 custom command").arg(stepRow.index + 1)
+                            model: root._commands.map(command => ({
+                                id: command.id, label: qsTr("%1 · %2").arg(command.label).arg(command.id)
+                            }))
+                            textRole: "label"
+                            plainText: true
+                            currentIndex: stepRow.commandSelection
+                            alternateText: stepRow.commandSelection < 0
+                                ? qsTr("Unavailable command · %1").arg(stepRow.commandId) : ""
+                            onActivated: index => {
+                                dialog.chooseAction(stepRow.index, "command", root._commands[index].id)
+                            }
+                        }
+
                         QGCTextField {
                             Layout.fillWidth: true
                             Accessible.name: qsTr("Step %1 message").arg(stepRow.index + 1)
@@ -737,16 +820,17 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 Accessible.name: qsTr("Step %1 duration in seconds").arg(stepRow.index + 1)
                                 text: stepRow.seconds
-                                validator: IntValidator { bottom: 1; top: 60; locale: "C" }
+                                validator: IntValidator { bottom: 1; top: 2147483647; locale: "C" }
                                 onTextEdited: steps.setProperty(stepRow.index, "seconds", text)
                             }
 
-                            QGCLabel { text: qsTr("seconds (1–60)") }
+                            QGCLabel { text: qsTr("whole seconds") }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
                             visible: stepRow.actionType === "command" && stepRow.commandId === root._headingCommandId
+                                && stepRow.legacyHeading
 
                             QGCTextField {
                                 Layout.fillWidth: true
@@ -758,6 +842,70 @@ ColumnLayout {
                             }
 
                             QGCLabel { text: qsTr("° from north") }
+                        }
+
+                        Repeater {
+                            model: stepRow.actionType === "command" && stepRow.commandDescriptor
+                                && !stepRow.legacyHeading ? Object.keys(stepRow.commandDescriptor.settings) : []
+
+                            RowLayout {
+                                id: settingRow
+
+                                required property string modelData
+                                readonly property var descriptor: stepRow.commandDescriptor?.settings[modelData] || {}
+
+                                Layout.fillWidth: true
+
+                                QGCLabel { text: settingRow.modelData }
+
+                                QGCTextField {
+                                    Layout.fillWidth: true
+                                    Accessible.name: qsTr("Step %1 setting %2")
+                                        .arg(stepRow.index + 1).arg(settingRow.modelData)
+                                    text: {
+                                        stepRow.settingEdits
+                                        return dialog.settingText(stepRow.index, settingRow.modelData)
+                                    }
+                                    placeholderText: settingRow.descriptor.default == null
+                                        ? qsTr("Required") : qsTr("%1 (default)").arg(settingRow.descriptor.default)
+                                    validator: DoubleValidator {
+                                        bottom: settingRow.descriptor.min ?? -Infinity
+                                        top: settingRow.descriptor.max ?? Infinity
+                                        locale: "C"
+                                    }
+                                    onTextEdited: dialog.editSetting(stepRow.index, settingRow.modelData, text)
+                                }
+
+                                QGCLabel { text: settingRow.descriptor.unit }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: stepRow.actionType === "command" && !!stepRow.commandDescriptor
+
+                            QGCLabel { text: qsTr("Completion timeout") }
+
+                            QGCTextField {
+                                Layout.fillWidth: true
+                                Accessible.name: qsTr("Step %1 completion timeout in seconds").arg(stepRow.index + 1)
+                                text: stepRow.timeoutText
+                                placeholderText: qsTr("%1 (default)")
+                                    .arg(stepRow.commandDescriptor?.timeout_s.default ?? 20)
+                                validator: IntValidator { bottom: 1; top: 2147483647; locale: "C" }
+                                onTextEdited: steps.setProperty(stepRow.index, "timeoutText", text)
+                            }
+
+                            QGCLabel { text: qsTr("seconds") }
+                        }
+
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            visible: stepRow.actionType === "command" && !stepRow.commandDescriptor
+                            text: qsTr("Settings metadata unavailable. Saved fields are retained unchanged:\n%1")
+                                .arg(stepRow.originalAction)
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
                         }
 
                         QGCLabel {
@@ -772,9 +920,20 @@ ColumnLayout {
                                 case "observe":
                                     return qsTr("Hold the aircraft in place for this duration.")
                                 case "command":
-                                    return stepRow.actionSelection < 0
-                                        ? qsTr("Choose another step or refresh a compatible DCLink.")
-                                        : qsTr("The route resumes when the command completes.")
+                                    if (stepRow.commandSelection < 0)
+                                        return qsTr("Choose another step or refresh a compatible DCLink.")
+                                    let guidance = ""
+                                    if (stepRow.commandId === "copter/move_forward")
+                                        guidance = qsTr("A negative STEP_M moves backward.")
+                                    else if (stepRow.commandId === "copter/move_up"
+                                             || stepRow.commandId === "copter/move_down")
+                                        guidance = qsTr("STEP_M is used as a magnitude (absolute value).")
+                                    else if (stepRow.commandId === "copter/rotate_left")
+                                        guidance = qsTr("STEP_DEG is a magnitude. The target uses shortest heading "
+                                                       + "error, not a guaranteed left sweep or multiple revolutions.")
+                                    return qsTr("%1 The route resumes on completion. "
+                                                + "Timeout is a deadline, not run duration.")
+                                        .arg(guidance).trim()
                                 default:
                                     return ""
                                 }

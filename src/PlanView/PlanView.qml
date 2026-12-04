@@ -500,6 +500,8 @@ Item {
                 drawingArea: dclinkPanel.drawingArea
                 editingAreaId: dclinkPanel.editingAreaId
                 areaOutline: dclinkPanel.areaOutline
+                areaNoFly: dclinkPanel.areaNoFly
+                areaName: dclinkPanel.areaName
                 ruleFocus: dclinkPanel.ruleMapFocus
                 onPointSelected: {
                     dclinkPanel.addingWaypoints = false

@@ -28,6 +28,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QVariantList waypoints READ waypoints NOTIFY changed)
     Q_PROPERTY(QVariantList areas READ areas NOTIFY changed)
     Q_PROPERTY(QVariantList missionCommands READ missionCommands NOTIFY changed)
+    Q_PROPERTY(QVariantMap missionCommandSettings READ missionCommandSettings NOTIFY changed)
     Q_PROPERTY(bool observationActionsAvailable READ observationActionsAvailable NOTIFY changed)
     Q_PROPERTY(bool detectionCatalogAvailable READ detectionCatalogAvailable NOTIFY changed)
     Q_PROPERTY(QVariantMap detectionCatalog READ detectionCatalog NOTIFY changed)
@@ -90,6 +91,7 @@ public:
     QVariantList waypoints() const;
     QVariantList areas() const;
     QVariantList missionCommands() const;
+    QVariantMap missionCommandSettings() const;
     bool observationActionsAvailable() const;
     bool detectionCatalogAvailable() const;
     QVariantMap detectionCatalog() const;
@@ -167,7 +169,7 @@ public:
     Q_INVOKABLE void setRepeatSection(int index, const QString& first, const QString& last, int passes);
     Q_INVOKABLE void removeRepeatSection(int index);
     Q_INVOKABLE QString applyArea(const QString& id, const QString& name, const QVariantList& vertices,
-                                  const QString& advisory);
+                                  const QString& advisory, bool noFly = false);
     Q_INVOKABLE void removeArea(const QString& id);
     Q_INVOKABLE QString applyRule(const QString& id, const QVariantMap& trigger, const QVariantList& actions,
                                   const QVariantMap& condition, const QString& areaId);
