@@ -13,7 +13,17 @@ Popup {
 
     readonly property real _margin: ScreenTools.defaultFontPixelHeight * 0.5
     readonly property var _editor: SVBackend.missionEditor
-    readonly property var _activeVehicle: QGroundControl.multiVehicleManager.activeVehicle
+    readonly property MultiVehicleManager _vehicleManager: QGroundControl.multiVehicleManager
+    readonly property Vehicle _activeVehicle: _vehicleManager.activeVehicle
+    readonly property int _aircraftId: _editor.executionVehicleId
+    readonly property Vehicle _aircraft: {
+        const vehicles = _vehicleManager.vehicles
+        if (_aircraftId > 0 && vehicles.count > 0)
+            return _vehicleManager.getVehicleById(_aircraftId)
+        return null
+    }
+    readonly property bool _aircraftMatches: !!_aircraft && _activeVehicle === _aircraft
+        && _vehicleManager.activeVehicleAvailable
     readonly property string _session: SVBackend.missions.serviceSession
     readonly property var _entries: visible ? _editor.launchEntries : []
     property var _selection: null
@@ -27,25 +37,38 @@ Popup {
         { key: "closest", label: qsTr("Closest remaining waypoint") }
     ]
     readonly property var _resumePreview: _editor.resumePreview
-    readonly property bool _resumeAircraftMatches: !!_activeVehicle && _activeVehicle.id === _editor.executionVehicleId
+    readonly property bool _showStartSelection: !_confirmation && !_resumeOpen && _editor.flightRunText.length === 0
     readonly property int _selectedIndex: {
-        if (!_selection || _selection.session !== _session)
+        if (!_selection)
+            return _entries.length === 1 ? 0 : -1
+        if (_selection.session !== _session)
             return -1
         return _entries.findIndex(entry => entry.mission_id === _selection.mission_id
             && entry.revision === _selection.revision)
     }
+    readonly property var _selectedMission: _selectedIndex >= 0 ? _entries[_selectedIndex] : null
+    readonly property bool _confirmationMatches: !!_confirmation && !!_selectedMission && _aircraftMatches
+        && _confirmation.session === _session && _confirmation.vehicleId === _aircraftId
+        && _confirmation.missionId === _selectedMission.mission_id
+        && _confirmation.revision === _selectedMission.revision
+
     readonly property string _startReason: {
-        if (_selectedIndex >= 0) {
-            const reason = _editor.missionDetectionReason(_entries[_selectedIndex], _editor.activeDetectionModel)
-            if (reason.length > 0)
-                return reason
-        }
         if (_editor.startReason.length > 0)
             return _editor.startReason
-        if (_selectedIndex < 0)
+        if (_aircraftId <= 0)
+            return qsTr("Waiting for DCLink to identify its aircraft.")
+        if (!_aircraft)
+            return qsTr("Aircraft %1 is not connected to QGroundControl. Check that QGC receives its MAVLink feed.")
+                .arg(_aircraftId)
+        if (_activeVehicle !== _aircraft)
+            return qsTr("Select aircraft %1 below to continue.").arg(_aircraftId)
+        if (!_aircraftMatches || !_activeVehicle)
+            return qsTr("Waiting for aircraft %1 to become active.").arg(_aircraftId)
+        if (!_selectedMission)
             return qsTr("Choose a saved mission.")
-        if (!_activeVehicle || _activeVehicle.id !== _editor.executionVehicleId)
-            return qsTr("Select the aircraft connected to this DCLink.")
+        const reason = _editor.missionDetectionReason(_selectedMission, _editor.activeDetectionModel)
+        if (reason.length > 0)
+            return reason
         return _activeVehicle.armed && _activeVehicle.flying ? "" : qsTr("The aircraft must already be airborne.")
     }
 
@@ -73,14 +96,14 @@ Popup {
 
     function previewResume(index) {
         _resumeIndex = index
-        if (_resumeAircraftMatches)
+        if (_aircraftMatches)
             _editor.loadResumePreview(_resumeModes[index].key)
     }
 
     function prepareStart() {
         if (_startReason.length > 0 || !_activeVehicle)
             return
-        const route = _entries[_selectedIndex]
+        const route = _selectedMission
         if (!route)
             return
         _confirmation = {missionId: route.mission_id, revision: route.revision, name: route.name,
@@ -88,11 +111,9 @@ Popup {
     }
 
     function confirmStart() {
-        const request = _confirmation
-        if (!request || !_selection || _startReason.length > 0 || !_activeVehicle ||
-                _activeVehicle.id !== request.vehicleId || _session !== request.session ||
-                _selection.mission_id !== request.missionId || _selection.revision !== request.revision)
+        if (!_confirmationMatches || _startReason.length > 0)
             return
+        const request = _confirmation
         _confirmation = null
         _editor.startMission(request.missionId, request.revision, request.vehicleId, request.session)
     }
@@ -110,8 +131,13 @@ Popup {
     }
     on_SessionChanged: {
         closeResume()
+        _selection = null
         _confirmation = null
         _historyExpanded = false
+    }
+    on_ConfirmationMatchesChanged: {
+        if (_confirmation && !_confirmationMatches)
+            _confirmation = null
     }
 
     QGCPalette { id: palette }
@@ -188,7 +214,7 @@ Popup {
 
             SVDCLinkButton {
                 Layout.fillWidth: true
-                visible: !root._resumeOpen && !root._confirmation && root._resumeAircraftMatches
+                visible: !root._resumeOpen && !root._confirmation && root._aircraftMatches
                     && root._editor.canResumeRun
                 text: qsTr("Continue mission…")
                 onClicked: {
@@ -204,7 +230,7 @@ Popup {
                 QGCComboBox {
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Rejoin choice")
-                    enabled: root._resumeAircraftMatches && root._editor.canResumeRun
+                    enabled: root._aircraftMatches && root._editor.canResumeRun
                     model: root._resumeModes
                     textRole: "label"
                     currentIndex: root._resumeIndex
@@ -246,7 +272,7 @@ Popup {
 
                     SVDCLinkButton {
                         Layout.fillWidth: true
-                        enabled: root._resumeAircraftMatches && !!root._resumePreview.visit_number
+                        enabled: root._aircraftMatches && !!root._resumePreview.visit_number
                         text: qsTr("Confirm Continue")
                         onClicked: {
                             root._editor.resumeMission()
@@ -292,12 +318,12 @@ Popup {
                 Layout.fillWidth: true
                 Accessible.name: qsTr("Saved mission")
                 enabled: !root._editor.busy
+                plainText: true
                 model: root._entries
                 textRole: "label"
                 currentIndex: root._selectedIndex
-                displayText: currentIndex < 0 ? qsTr("Choose a saved mission…") : currentText
-                visible: root._entries.length > 0 && !root._confirmation && !root._resumeOpen
-                    && root._editor.flightRunText.length === 0
+                alternateText: root._selectedIndex < 0 ? qsTr("Choose a saved mission…") : ""
+                visible: root._entries.length > 0 && root._showStartSelection
 
                 onActivated: index => {
                     const route = root._entries[index]
@@ -317,8 +343,19 @@ Popup {
                 }
                 textFormat: Text.PlainText
                 wrapMode: Text.WordWrap
-                visible: text.length > 0 && !root._resumeOpen && !root._editor.executionReviewRequired &&
-                    (root._confirmation || root._editor.flightRunText.length === 0)
+                visible: text.length > 0 && !root._editor.executionReviewRequired
+                    && (root._confirmation || root._showStartSelection)
+            }
+
+            SVDCLinkButton {
+                Layout.fillWidth: true
+                text: qsTr("Select aircraft %1").arg(root._aircraftId)
+                visible: root._showStartSelection && !!root._aircraft && root._activeVehicle !== root._aircraft
+                enabled: root._vehicleManager.activeVehicleAvailable || !root._activeVehicle
+                onClicked: {
+                    if (root._aircraft)
+                        root._vehicleManager.activeVehicle = root._aircraft
+                }
             }
 
             QGCLabel {

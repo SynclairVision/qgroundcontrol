@@ -149,11 +149,17 @@ or silently fall back to MAVLink.
 
 Use an armed, airborne PX4 multicopter in Hold or Position mode, with fresh
 HOME and global position. Save the route in **Plan → DCLink mission**. In the
-map-side **Fly View** command panel, open **DCLink Mission**, choose a saved
-route, and select **Start mission…**. Review the name, revision, and aircraft
-before selecting **Confirm Start**. The picker uses the current DCLink library
-and leaves the Plan draft alone. If the saved revision changes or is deleted,
-refresh and choose a saved revision again.
+map-side **Fly View** command panel, open **DCLink Mission**. A single saved
+route is selected automatically. If there are several, choose a route.
+If QGC is connected to the aircraft reported by DCLink but another aircraft is
+active, select **Select aircraft** with the reported system ID. If the aircraft
+is missing, check that QGC receives its MAVLink feed. The mission library can
+be available before QGC receives the aircraft heartbeat.
+
+Select **Start mission…**, then review the name, revision, and aircraft before
+selecting **Confirm Start**. The picker uses the current DCLink library.
+If the chosen revision changes or is deleted, refresh the list and review
+the selection before confirming again.
 
 Rules with a named camera class require the model saved with the rule. Fly View
 shows the requirement before confirmation if the camera model is different or
