@@ -152,9 +152,11 @@ HOME and global position. Save the route in **Plan → DCLink mission**. In the
 map-side **Fly View** command panel, open **DCLink Mission**. A single saved
 route is selected automatically. If there are several, choose a route.
 If QGC is connected to the aircraft reported by DCLink but another aircraft is
-active, select **Select aircraft** with the reported system ID. If the aircraft
-is missing, check that QGC receives its MAVLink feed. The mission library can
-be available before QGC receives the aircraft heartbeat.
+active, select **Select aircraft** with the reported system ID. When QGC has no
+separate aircraft feed, the panel identifies the aircraft as connected via
+DCLink. QGC sends mission requests to DCLink, which checks flight readiness
+using its own aircraft telemetry. QGC needs a separate aircraft feed to show
+the usual live flight instruments.
 
 Select **Start mission…**, then review the name, revision, and aircraft before
 selecting **Confirm Start**. The picker uses the current DCLink library.
@@ -168,7 +170,7 @@ unavailable. Update the camera model or review the rule in Plan.
 The Fly View mission panel and status strip show the running mission, revision and waypoint
 progress separately from the draft. New saves affect the shared library, and an
 admitted run continues with the original route. **Cancel run** requests Hold
-for that run. The existing flight controls also remain available. The panel
+for that run. The usual aircraft controls require an aircraft feed in QGC. The panel
 reports completion after the selected finish action hands control to the autopilot.
 
 Under **Plan → Mission settings → After the last waypoint**, choose **Hold**,

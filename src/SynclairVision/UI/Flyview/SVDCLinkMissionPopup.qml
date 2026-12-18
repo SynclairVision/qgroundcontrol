@@ -24,6 +24,8 @@ Popup {
     }
     readonly property bool _aircraftMatches: !!_aircraft && _activeVehicle === _aircraft
         && _vehicleManager.activeVehicleAvailable
+    readonly property bool _aircraftViaDCLink: _aircraftId > 0 && !_aircraft
+    readonly property bool _canAddressAircraft: _aircraftMatches || _aircraftViaDCLink
     readonly property string _session: SVBackend.missions.serviceSession
     readonly property var _entries: visible ? _editor.launchEntries : []
     property var _selection: null
@@ -47,8 +49,9 @@ Popup {
             && entry.revision === _selection.revision)
     }
     readonly property var _selectedMission: _selectedIndex >= 0 ? _entries[_selectedIndex] : null
-    readonly property bool _confirmationMatches: !!_confirmation && !!_selectedMission && _aircraftMatches
+    readonly property bool _confirmationMatches: !!_confirmation && !!_selectedMission && _canAddressAircraft
         && _confirmation.session === _session && _confirmation.vehicleId === _aircraftId
+        && _confirmation.viaDCLink === _aircraftViaDCLink
         && _confirmation.missionId === _selectedMission.mission_id
         && _confirmation.revision === _selectedMission.revision
 
@@ -57,19 +60,17 @@ Popup {
             return _editor.startReason
         if (_aircraftId <= 0)
             return qsTr("Waiting for DCLink to identify its aircraft.")
-        if (!_aircraft)
-            return qsTr("Aircraft %1 is not connected to QGroundControl. Check that QGC receives its MAVLink feed.")
-                .arg(_aircraftId)
-        if (_activeVehicle !== _aircraft)
-            return qsTr("Select aircraft %1 below to continue.").arg(_aircraftId)
-        if (!_aircraftMatches || !_activeVehicle)
-            return qsTr("Waiting for aircraft %1 to become active.").arg(_aircraftId)
+        if (_aircraft) {
+            if (_activeVehicle !== _aircraft)
+                return qsTr("Select aircraft %1 below to continue.").arg(_aircraftId)
+            if (!_aircraftMatches || !_activeVehicle)
+                return qsTr("Waiting for aircraft %1 to become active.").arg(_aircraftId)
+            if (!_activeVehicle.armed || !_activeVehicle.flying)
+                return qsTr("The aircraft must already be airborne.")
+        }
         if (!_selectedMission)
             return qsTr("Choose a saved mission.")
-        const reason = _editor.missionDetectionReason(_selectedMission, _editor.activeDetectionModel)
-        if (reason.length > 0)
-            return reason
-        return _activeVehicle.armed && _activeVehicle.flying ? "" : qsTr("The aircraft must already be airborne.")
+        return _editor.missionDetectionReason(_selectedMission, _editor.activeDetectionModel)
     }
 
     parent: Overlay.overlay
@@ -96,18 +97,18 @@ Popup {
 
     function previewResume(index) {
         _resumeIndex = index
-        if (_aircraftMatches)
+        if (_canAddressAircraft)
             _editor.loadResumePreview(_resumeModes[index].key)
     }
 
     function prepareStart() {
-        if (_startReason.length > 0 || !_activeVehicle)
+        if (_startReason.length > 0 || !_canAddressAircraft)
             return
         const route = _selectedMission
         if (!route)
             return
         _confirmation = {missionId: route.mission_id, revision: route.revision, name: route.name,
-                         vehicleId: _activeVehicle.id, session: _session}
+                         vehicleId: _aircraftId, session: _session, viaDCLink: _aircraftViaDCLink}
     }
 
     function confirmStart() {
@@ -214,7 +215,7 @@ Popup {
 
             SVDCLinkButton {
                 Layout.fillWidth: true
-                visible: !root._resumeOpen && !root._confirmation && root._aircraftMatches
+                visible: !root._resumeOpen && !root._confirmation && root._canAddressAircraft
                     && root._editor.canResumeRun
                 text: qsTr("Continue mission…")
                 onClicked: {
@@ -230,7 +231,7 @@ Popup {
                 QGCComboBox {
                     Layout.fillWidth: true
                     Accessible.name: qsTr("Rejoin choice")
-                    enabled: root._aircraftMatches && root._editor.canResumeRun
+                    enabled: root._canAddressAircraft && root._editor.canResumeRun
                     model: root._resumeModes
                     textRole: "label"
                     currentIndex: root._resumeIndex
@@ -272,8 +273,9 @@ Popup {
 
                     SVDCLinkButton {
                         Layout.fillWidth: true
-                        enabled: root._aircraftMatches && !!root._resumePreview.visit_number
-                        text: qsTr("Confirm Continue")
+                        enabled: root._canAddressAircraft && !!root._resumePreview.visit_number
+                        text: root._aircraftViaDCLink
+                            ? qsTr("Continue aircraft %1 via DCLink").arg(root._aircraftId) : qsTr("Confirm Continue")
                         onClicked: {
                             root._editor.resumeMission()
                             root.closeResume()
@@ -356,6 +358,13 @@ Popup {
                     if (root._aircraft)
                         root._vehicleManager.activeVehicle = root._aircraft
                 }
+            }
+
+            QGCLabel {
+                Layout.fillWidth: true
+                text: qsTr("Aircraft %1 via DCLink. Live aircraft telemetry is unavailable in QGC.").arg(root._aircraftId)
+                wrapMode: Text.WordWrap
+                visible: root._aircraftViaDCLink && (root._showStartSelection || !!root._confirmation || root._resumeOpen)
             }
 
             QGCLabel {
