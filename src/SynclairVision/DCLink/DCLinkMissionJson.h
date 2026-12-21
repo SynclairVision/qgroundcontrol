@@ -37,6 +37,7 @@ QString validateArea(const QJsonObject& area);
 QSet<QString> areaIds(const QJsonArray& areas);
 bool validCommandId(const QString& id);
 bool isObservationAction(const QString& type);
+QJsonObject planeCommandCapabilities(const QJsonObject& capabilities, bool draft = false);
 QVariantList compatibleCommands(const QJsonObject& capabilities);
 QVariantMap compatibleCommandSettings(const QJsonObject& capabilities);
 bool commandNeedsSettings(const QJsonObject& action);

@@ -120,9 +120,22 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
         return Editor::tr("ArduPilot Plane cannot start this mission because it contains no-fly areas.");
     }
     if (reason == QStringLiteral("mission_plane_step_unsupported")) {
-        return Editor::tr("ArduPilot Plane supports message steps only. Review rule %1, step %2.")
+        return Editor::tr("This step is unavailable on ArduPilot Plane. Review rule %1, step %2.")
             .arg(data.value(QStringLiteral("rule_number")).toInt())
             .arg(data.value(QStringLiteral("action_index")).toInt());
+    }
+    if (reason == QStringLiteral("mission_command_aircraft_mismatch")) {
+        return Editor::tr("The connected aircraft cannot run the custom command in rule %1, step %2.")
+            .arg(data.value(QStringLiteral("rule_number")).toInt())
+            .arg(data.value(QStringLiteral("action_index")).toInt());
+    }
+    if (reason == QStringLiteral("mission_command_altitude_out_of_bounds")) {
+        if (data.contains(QStringLiteral("rule_number"))) {
+            return Editor::tr("The altitude change in rule %1, step %2 exceeds the Plane mission limits.")
+                .arg(data.value(QStringLiteral("rule_number")).toInt())
+                .arg(data.value(QStringLiteral("action_index")).toInt());
+        }
+        return Editor::tr("The command altitude exceeds the Plane mission limits.");
     }
     if (reason == QStringLiteral("mission_plane_guided_failed")) {
         return Editor::tr("DCLink could not confirm Guided mode on the aircraft.");
@@ -670,7 +683,7 @@ QString DCLinkMissionEditor::runText() const
             } else if (type == QStringLiteral("capture_image") && integral(remaining, 0, 8)) {
                 details = tr("Capturing image · %1").arg(details);
             } else if (type == QStringLiteral("command") &&
-                       integral(remaining, 0, DCLinkMissionJson::MAX_TIMED_STEP_SECONDS)) {
+                       integral(remaining, 0, 2 * qint64(DCLinkMissionJson::MAX_TIMED_STEP_SECONDS))) {
                 const QString id = event.value(QStringLiteral("command_id")).toString();
                 if (DCLinkMissionJson::validCommandId(id)) {
                     QString label = tr("Mission command");
@@ -686,8 +699,12 @@ QString DCLinkMissionEditor::runText() const
                         ? settings.value(QStringLiteral("heading_deg")) : event.value(QStringLiteral("heading_deg"));
                     if (id == DCLinkMissionJson::TURN_TO_HEADING && integral(heading, 0, 359)) {
                         label = tr("Turning to %1°").arg(heading.toInt());
+                    } else if (id == QStringLiteral("plane/orbit_waypoint")) {
+                        label = tr("Orbiting waypoint");
+                    } else if (id == QStringLiteral("plane/change_altitude")) {
+                        label = tr("Changing altitude");
                     }
-                    details = tr("%1 · %2 s · %3").arg(label).arg(remaining.toInt()).arg(details);
+                    details = tr("%1 · %2 s · %3").arg(label).arg(remaining.toInteger()).arg(details);
                 }
             }
         }

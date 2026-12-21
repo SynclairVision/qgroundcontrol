@@ -16,6 +16,9 @@
 
 namespace DCLinkMissionJson {
 namespace {
+const QString orbitWaypoint = QStringLiteral("plane/orbit_waypoint");
+const QString changeAltitude = QStringLiteral("plane/change_altitude");
+
 bool hasKeys(const QJsonObject& object, std::initializer_list<QString> keys)
 {
     if (object.size() != static_cast<qsizetype>(keys.size())) {
@@ -59,8 +62,11 @@ bool validText(const QString& message, int limit)
 QString commandSettingKey(const QString& id)
 {
     if (id == QStringLiteral("copter/move_forward") || id == QStringLiteral("copter/move_up") ||
-        id == QStringLiteral("copter/move_down")) {
+        id == QStringLiteral("copter/move_down") || id == changeAltitude) {
         return QStringLiteral("STEP_M");
+    }
+    if (id == orbitWaypoint) {
+        return QStringLiteral("DURATION_S");
     }
     if (id == QStringLiteral("copter/rotate_left")) {
         return QStringLiteral("STEP_DEG");
@@ -104,6 +110,7 @@ bool validCommandAction(const QJsonObject& action)
     }
     const QJsonValue value = values.value(key);
     return hasKeys(values, {key}) && value.isDouble() && std::isfinite(value.toDouble()) &&
+           (id != orbitWaypoint || validInteger(value, 1, MAX_TIMED_STEP_SECONDS)) &&
            (id != TURN_TO_HEADING || (heading.isUndefined() && validInteger(value, 0, 359)));
 }
 
@@ -399,6 +406,10 @@ QString validateActions(const QJsonArray& actions, bool arrival)
             return QObject::tr("Choose a supported step.");
         }
         const QJsonValue type = action.value(QStringLiteral("type"));
+        if (!arrival && type == QStringLiteral("command") &&
+            action.value(QStringLiteral("command_id")).toString().startsWith(QStringLiteral("plane/"))) {
+            return QObject::tr("Plane commands are available only at waypoint arrival.");
+        }
         if (type == QStringLiteral("notify")) {
             if (!validText(action.value(QStringLiteral("text")).toString(), 100)) {
                 return QObject::tr(
@@ -567,6 +578,49 @@ bool isObservationAction(const QString& type)
            type == QStringLiteral("observe");
 }
 
+QJsonObject planeCommandCapabilities(const QJsonObject& capabilities, bool draft)
+{
+    const QJsonArray features = capabilities.value(QStringLiteral("features")).toArray();
+    const bool advertised = features.contains(QJsonValue(QStringLiteral("mission_command_steps"))) &&
+                            features.contains(QJsonValue(QStringLiteral("mission_command_settings")));
+    QJsonObject catalog = advertised ? capabilities.value(QStringLiteral("mission_plane_commands")).toObject()
+                                     : QJsonObject{};
+    if (catalog.isEmpty() && draft) {
+        const auto descriptor = [](const QString& type, int fallback, QJsonValue minimum, QJsonValue maximum,
+                                   const QString& unit) -> QJsonObject {
+            return {{QStringLiteral("type"), type}, {QStringLiteral("default"), fallback},
+                    {QStringLiteral("min"), minimum}, {QStringLiteral("max"), maximum},
+                    {QStringLiteral("unit"), unit}, {QStringLiteral("required"), false}};
+        };
+        const QJsonObject timeout = descriptor(QStringLiteral("integer"), MAX_COMMAND_STEP_SECONDS, 1,
+                                               MAX_TIMED_STEP_SECONDS, QStringLiteral("s"));
+        catalog.insert(orbitWaypoint, QJsonObject{
+            {QStringLiteral("label"), QObject::tr("Orbit waypoint")}, {QStringLiteral("timeout_s"), timeout},
+            {QStringLiteral("settings"), QJsonObject{{QStringLiteral("DURATION_S"),
+                descriptor(QStringLiteral("integer"), 15, 1, MAX_TIMED_STEP_SECONDS, QStringLiteral("s"))}}},
+        });
+        catalog.insert(changeAltitude, QJsonObject{
+            {QStringLiteral("label"), QObject::tr("Change altitude")}, {QStringLiteral("timeout_s"), timeout},
+            {QStringLiteral("settings"), QJsonObject{{QStringLiteral("STEP_M"),
+                descriptor(QStringLiteral("number"), 10, QJsonValue::Null, QJsonValue::Null, QStringLiteral("m"))}}},
+        });
+    }
+    QJsonArray commands;
+    QJsonObject settings;
+    for (const QString& id : {orbitWaypoint, changeAltitude}) {
+        QJsonObject entry = catalog.value(id).toObject();
+        if (!hasKeys(entry, {QStringLiteral("label"), QStringLiteral("settings"), QStringLiteral("timeout_s")})) {
+            continue;
+        }
+        const QJsonValue label = entry.take(QStringLiteral("label"));
+        commands.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("label"), label}});
+        settings.insert(id, entry);
+    }
+    return {{QStringLiteral("features"), QJsonArray{QStringLiteral("mission_command_steps"),
+                                                   QStringLiteral("mission_command_settings")}},
+            {QStringLiteral("mission_commands"), commands}, {QStringLiteral("mission_command_settings"), settings}};
+}
+
 QVariantList compatibleCommands(const QJsonObject& capabilities)
 {
     const QJsonArray entries = capabilities.value(QStringLiteral("mission_commands")).toArray();
@@ -642,15 +696,20 @@ QVariantMap compatibleCommandSettings(const QJsonObject& capabilities)
         }
         const QJsonObject descriptor = settings.value(key).toObject();
         const bool heading = id == TURN_TO_HEADING;
-        const QString unit = key == QStringLiteral("STEP_M") ? QStringLiteral("m") : QStringLiteral("deg");
+        const bool orbit = id == orbitWaypoint;
+        const QString unit = orbit ? QStringLiteral("s")
+            : key == QStringLiteral("STEP_M") ? QStringLiteral("m") : QStringLiteral("deg");
         const QJsonValue fallback = heading ? QJsonValue(QJsonValue::Null)
-            : QJsonValue(id == QStringLiteral("copter/move_forward") ? 5
+            : QJsonValue(orbit ? 15 : id == changeAltitude ? 10 : id == QStringLiteral("copter/move_forward") ? 5
                          : id == QStringLiteral("copter/rotate_left") ? 20 : 1);
-        if (!hasKeys(settings, {key}) || !validDescriptor(descriptor, QStringLiteral("number"), unit) ||
+        const QJsonValue minimum = orbit ? QJsonValue(1) : heading ? QJsonValue(0) : QJsonValue(QJsonValue::Null);
+        const QJsonValue maximum = orbit ? QJsonValue(MAX_TIMED_STEP_SECONDS)
+            : heading ? QJsonValue(359) : QJsonValue(QJsonValue::Null);
+        if (!hasKeys(settings, {key}) ||
+            !validDescriptor(descriptor, orbit ? QStringLiteral("integer") : QStringLiteral("number"), unit) ||
             descriptor.value(QStringLiteral("default")) != fallback ||
             descriptor.value(QStringLiteral("required")) != QJsonValue(heading) ||
-            descriptor.value(QStringLiteral("min")) != (heading ? QJsonValue(0) : QJsonValue(QJsonValue::Null)) ||
-            descriptor.value(QStringLiteral("max")) != (heading ? QJsonValue(359) : QJsonValue(QJsonValue::Null))) {
+            descriptor.value(QStringLiteral("min")) != minimum || descriptor.value(QStringLiteral("max")) != maximum) {
             return {};
         }
     }

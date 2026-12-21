@@ -413,7 +413,7 @@ Rectangle {
                     visible: root._settingsExpanded
                     font.pointSize: ScreenTools.smallFontPointSize
                     text: root.editor.aircraftProfile === "ardupilot_plane"
-                        ? qsTr("Plane supports MAVLink waypoints and message steps, with a Loiter finish.")
+                        ? qsTr("Use MAVLink and a Loiter finish. Plane custom commands run on waypoint arrival.")
                         : qsTr("Auto uses the connected aircraft. Choose a type to restrict this saved mission.")
                     wrapMode: Text.WordWrap
                 }

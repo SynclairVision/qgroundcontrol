@@ -153,11 +153,13 @@ mission to that aircraft type. You can set this when creating an offline draft.
 
 Start with an armed, airborne aircraft and fresh HOME and global position. Use
 Hold or Position for PX4 Copter, or Loiter or Guided for ArduPilot Plane.
-Plane supports MAVLink waypoint routes, repeats, and message steps with
-**Hold / Loiter** as the finish. Set the waypoint acceptance radius larger
-than the plane's Guided loiter radius. MyGGNav, no-fly areas, alternative
-finishes, and other steps block Plane Start. Continue is available for
-eligible Copter runs.
+Plane supports MAVLink waypoint routes, repeats, messages, and two custom
+commands at waypoint arrival. **Orbit waypoint** circles before continuing.
+**Change altitude** climbs or descends by a signed offset from the saved
+waypoint altitude, then continues. Set the waypoint acceptance radius larger
+than the plane's Guided loiter radius and use **Hold / Loiter** as the finish.
+MyGGNav, no-fly areas, alternative finishes, and unsupported steps block Plane
+Start. Continue is available for eligible Copter runs.
 
 Save the route in **Plan → DCLink mission**. In the
 map-side **Fly View** command panel, open **DCLink Mission**. A single saved

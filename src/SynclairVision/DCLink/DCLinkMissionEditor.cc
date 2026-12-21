@@ -138,14 +138,36 @@ QVariantList DCLinkMissionEditor::areas() const
 
 QVariantList DCLinkMissionEditor::missionCommands() const
 {
-    return fresh() ? DCLinkMissionJson::compatibleCommands(QJsonObject::fromVariantMap(_client->capabilities()))
-                   : QVariantList{};
+    const QJsonObject capabilities = fresh() ? QJsonObject::fromVariantMap(_client->capabilities()) : QJsonObject{};
+    const QString profile = aircraftProfile();
+    QVariantList commands;
+    if (profile != QStringLiteral("ardupilot_plane")) {
+        commands = DCLinkMissionJson::compatibleCommands(capabilities);
+    }
+    if (profile != QStringLiteral("px4_copter")) {
+        const QJsonObject plane = DCLinkMissionJson::planeCommandCapabilities(
+            capabilities, profile == QStringLiteral("ardupilot_plane"));
+        const QVariantMap settings = DCLinkMissionJson::compatibleCommandSettings(plane);
+        for (const QVariant& command : DCLinkMissionJson::compatibleCommands(plane)) {
+            if (settings.contains(command.toMap().value(QStringLiteral("id")).toString())) {
+                commands.append(command);
+            }
+        }
+    }
+    return commands;
 }
 
 QVariantMap DCLinkMissionEditor::missionCommandSettings() const
 {
-    return fresh() ? DCLinkMissionJson::compatibleCommandSettings(QJsonObject::fromVariantMap(_client->capabilities()))
-                   : QVariantMap{};
+    const QJsonObject capabilities = fresh() ? QJsonObject::fromVariantMap(_client->capabilities()) : QJsonObject{};
+    QVariantMap settings = DCLinkMissionJson::compatibleCommandSettings(capabilities);
+    const QJsonObject plane = DCLinkMissionJson::planeCommandCapabilities(
+        capabilities, aircraftProfile() == QStringLiteral("ardupilot_plane"));
+    const QVariantMap planeSettings = DCLinkMissionJson::compatibleCommandSettings(plane);
+    for (auto it = planeSettings.cbegin(); it != planeSettings.cend(); ++it) {
+        settings.insert(it.key(), it.value());
+    }
+    return settings;
 }
 
 QString DCLinkMissionEditor::missionId() const
@@ -274,21 +296,39 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
     }
 
     QSet<QString> compatibleIds;
-    for (const QVariant& command : missionCommands()) {
+    const QJsonObject capabilities = fresh() ? QJsonObject::fromVariantMap(_client->capabilities()) : QJsonObject{};
+    const QJsonObject plane = DCLinkMissionJson::planeCommandCapabilities(capabilities);
+    for (const QVariant& command : DCLinkMissionJson::compatibleCommands(capabilities) +
+                                   DCLinkMissionJson::compatibleCommands(plane)) {
         compatibleIds.insert(command.toMap().value(QStringLiteral("id")).toString());
     }
     const bool observationSupported = observationActionsAvailable();
-    const QVariantMap commandSettings = missionCommandSettings();
+    const QVariantMap commandSettings = DCLinkMissionJson::compatibleCommandSettings(capabilities);
+    const QVariantMap planeSettings = DCLinkMissionJson::compatibleCommandSettings(plane);
+    const QString profile = document.value(QStringLiteral("settings")).toObject()
+                                .value(QStringLiteral("aircraft_profile")).toString(QStringLiteral("auto"));
+    QString commandProfile;
     for (const QJsonValue& action : actions) {
         const QJsonObject step = action.toObject();
         const QString type = step.value(QStringLiteral("type")).toString();
-        if (type == QStringLiteral("command") &&
-            !compatibleIds.contains(step.value(QStringLiteral("command_id")).toString())) {
-            return tr("A rule command is unavailable on this DCLink. Edit the step or connect a compatible DCLink.");
-        }
-        if (type == QStringLiteral("command") && DCLinkMissionJson::commandNeedsSettings(step) &&
-            !commandSettings.contains(step.value(QStringLiteral("command_id")).toString())) {
-            return tr("Update DCLink to save this custom command, its settings, or its completion timeout.");
+        if (type == QStringLiteral("command")) {
+            const QString id = step.value(QStringLiteral("command_id")).toString();
+            const bool isPlane = id.startsWith(QStringLiteral("plane/"));
+            if (document.contains(QStringLiteral("rules"))) {
+                const QString required = isPlane ? QStringLiteral("ardupilot_plane") : QStringLiteral("px4_copter");
+                if ((profile != QStringLiteral("auto") && profile != required) ||
+                    (!commandProfile.isEmpty() && commandProfile != required)) {
+                    return tr("Use custom commands for one aircraft type that matches the mission aircraft.");
+                }
+                commandProfile = required;
+            }
+            if (!compatibleIds.contains(id)) {
+                return tr("A rule command is unavailable on this DCLink. Edit the step or connect a compatible DCLink.");
+            }
+            if (DCLinkMissionJson::commandNeedsSettings(step) &&
+                !(isPlane ? planeSettings : commandSettings).contains(id)) {
+                return tr("Update DCLink to save this custom command, its settings, or its completion timeout.");
+            }
         }
         if (DCLinkMissionJson::isObservationAction(type) && !observationSupported) {
             return tr("Update DCLink to save observation actions.");

@@ -343,6 +343,7 @@ ColumnLayout {
             required property string entry
             required property var savedRule
             property bool arrival: !savedRule || savedRule.trigger.type === "waypoint_reached"
+            readonly property var commands: root._commands.filter(command => arrival || !command.id.startsWith("plane/"))
             property int legTiming: savedRule?.trigger.type === "leg_progress"
                 ? (savedRule.trigger.position.type === "percent" ? SVDCLinkMissionRules.LegTiming.Percentage
                     : SVDCLinkMissionRules.LegTiming.Anywhere) : SVDCLinkMissionRules.LegTiming.Start
@@ -494,7 +495,7 @@ ColumnLayout {
                     if (canAddObservations || observation.kind === currentAction)
                         options.push(observation)
                 }
-                if (root._commands.length > 0 || currentAction === "command")
+                if (commands.length > 0 || currentAction === "command")
                     options.push({ kind: "command", label: qsTr("Custom command"), commandId: "" })
                 return options
             }
@@ -737,7 +738,7 @@ ColumnLayout {
                         readonly property int actionSelection: actionChoices.findIndex(choice =>
                             choice.kind === actionType)
                         readonly property var commandDescriptor: root._commandSettings[commandId] || null
-                        readonly property int commandSelection: root._commands.findIndex(command =>
+                        readonly property int commandSelection: dialog.commands.findIndex(command =>
                             command.id === commandId)
 
                         Layout.fillWidth: true
@@ -760,7 +761,7 @@ ColumnLayout {
                                     const choice = stepRow.actionChoices[index]
                                     if (choice) {
                                         const commandId = choice.kind === "command"
-                                            ? stepRow.commandId || root._commands[0]?.id || "" : ""
+                                            ? stepRow.commandId || dialog.commands[0]?.id || "" : ""
                                         dialog.chooseAction(stepRow.index, choice.kind, commandId)
                                     }
                                 }
@@ -790,7 +791,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             visible: stepRow.actionType === "command"
                             Accessible.name: qsTr("Step %1 custom command").arg(stepRow.index + 1)
-                            model: root._commands.map(command => ({
+                            model: dialog.commands.map(command => ({
                                 id: command.id, label: qsTr("%1 · %2").arg(command.label).arg(command.id)
                             }))
                             textRole: "label"
@@ -799,7 +800,7 @@ ColumnLayout {
                             alternateText: stepRow.commandSelection < 0
                                 ? qsTr("Unavailable command · %1").arg(stepRow.commandId) : ""
                             onActivated: index => {
-                                dialog.chooseAction(stepRow.index, "command", root._commands[index].id)
+                                dialog.chooseAction(stepRow.index, "command", dialog.commands[index].id)
                             }
                         }
 
@@ -856,7 +857,11 @@ ColumnLayout {
 
                                 Layout.fillWidth: true
 
-                                QGCLabel { text: settingRow.modelData }
+                                QGCLabel {
+                                    text: stepRow.commandId === "plane/orbit_waypoint" ? qsTr("Orbit duration")
+                                        : stepRow.commandId === "plane/change_altitude" ? qsTr("Altitude change")
+                                        : settingRow.modelData
+                                }
 
                                 QGCTextField {
                                     Layout.fillWidth: true
@@ -871,6 +876,7 @@ ColumnLayout {
                                     validator: DoubleValidator {
                                         bottom: settingRow.descriptor.min ?? -Infinity
                                         top: settingRow.descriptor.max ?? Infinity
+                                        decimals: settingRow.descriptor.type === "integer" ? 0 : 1000
                                         locale: "C"
                                     }
                                     onTextEdited: dialog.editSetting(stepRow.index, settingRow.modelData, text)
@@ -921,7 +927,13 @@ ColumnLayout {
                                     return qsTr("Hold the aircraft in place for this duration.")
                                 case "command":
                                     if (stepRow.commandSelection < 0)
-                                        return qsTr("Choose another step or refresh a compatible DCLink.")
+                                        return qsTr("Choose a command for this mission aircraft and trigger.")
+                                    if (stepRow.commandId === "plane/orbit_waypoint")
+                                        return qsTr("Circle at the waypoint using the plane’s Guided orbit radius, then continue. "
+                                                    + "The timeout allows extra time to establish the orbit.")
+                                    if (stepRow.commandId === "plane/change_altitude")
+                                        return qsTr("Climb with a positive change or descend with a negative change "
+                                                    + "from this waypoint’s saved altitude, then continue.")
                                     let guidance = ""
                                     if (stepRow.commandId === "copter/move_forward")
                                         guidance = qsTr("A negative STEP_M moves backward.")
