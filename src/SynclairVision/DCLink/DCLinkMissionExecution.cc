@@ -93,10 +93,42 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
         return Editor::tr("Waiting for the aircraft heartbeat.");
     }
     if (reason == QStringLiteral("unsupported_vehicle")) {
-        return Editor::tr("Mission execution requires a PX4 multicopter.");
+        return Editor::tr("Select a PX4 multicopter or an ArduPilot fixed-wing aircraft.");
     }
     if (reason == QStringLiteral("px4_backend_required")) {
         return Editor::tr("Set the DCLink Control backend to Auto and restart DCLink to use PX4 missions.");
+    }
+    if (reason == QStringLiteral("ardupilot_backend_required")) {
+        return Editor::tr("Set the DCLink Control backend to Auto and restart DCLink to use Plane missions.");
+    }
+    if (reason == QStringLiteral("mission_aircraft_mismatch")) {
+        if (data.value(QStringLiteral("expected_profile")).toString() == QStringLiteral("ardupilot_plane")) {
+            return Editor::tr("This mission is set to ArduPilot Plane. Select that aircraft or edit Mission aircraft.");
+        }
+        return Editor::tr("This mission is set to PX4 Copter. Select that aircraft or edit Mission aircraft.");
+    }
+    if (reason == QStringLiteral("mission_aircraft_changed")) {
+        return Editor::tr("The aircraft type changed. Review the selected mission and aircraft.");
+    }
+    if (reason == QStringLiteral("mission_plane_navigation_unsupported")) {
+        return Editor::tr("For ArduPilot Plane, set this mission’s navigation backend to MAVLink.");
+    }
+    if (reason == QStringLiteral("mission_plane_finish_unsupported")) {
+        return Editor::tr("For ArduPilot Plane, choose Hold / Loiter after the last waypoint.");
+    }
+    if (reason == QStringLiteral("mission_plane_no_fly_unsupported")) {
+        return Editor::tr("ArduPilot Plane cannot start this mission because it contains no-fly areas.");
+    }
+    if (reason == QStringLiteral("mission_plane_step_unsupported")) {
+        return Editor::tr("ArduPilot Plane supports message steps only. Review rule %1, step %2.")
+            .arg(data.value(QStringLiteral("rule_number")).toInt())
+            .arg(data.value(QStringLiteral("action_index")).toInt());
+    }
+    if (reason == QStringLiteral("mission_plane_guided_failed")) {
+        return Editor::tr("DCLink could not confirm Guided mode on the aircraft.");
+    }
+    if (reason == QStringLiteral("mission_plane_waypoint_failed")) {
+        return Editor::tr("DCLink could not confirm that the aircraft accepted the waypoint.");
     }
     if (reason == QStringLiteral("vehicle_disarmed") || reason == QStringLiteral("vehicle_not_airborne")) {
         return Editor::tr("The aircraft must already be armed and airborne.");
@@ -106,6 +138,11 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
     }
     if (reason == QStringLiteral("global_position_unavailable")) {
         return Editor::tr("Aircraft global position is unavailable.");
+    }
+    if (reason == QStringLiteral("requires_loiter_or_guided") ||
+        (reason == QStringLiteral("flight_mode_changed") &&
+         data.value(QStringLiteral("aircraft_profile")).toString() == QStringLiteral("ardupilot_plane"))) {
+        return Editor::tr("Put the aircraft in Loiter or Guided mode.");
     }
     if (reason == QStringLiteral("requires_hold_or_position") || reason == QStringLiteral("flight_mode_changed")) {
         return Editor::tr("Put the aircraft in Hold or Position mode.");
@@ -162,7 +199,8 @@ QString explainReason(const QString& reason, const QVariantMap& data = {})
         return Editor::tr("Cancel requested");
     }
     if (reason == QStringLiteral("route_complete") || reason == QStringLiteral("safe_handoff")) {
-        return Editor::tr("Waiting for Hold");
+        return data.value(QStringLiteral("aircraft_profile")).toString() == QStringLiteral("ardupilot_plane")
+            ? Editor::tr("Waiting for Loiter") : Editor::tr("Waiting for Hold");
     }
     if (reason == QStringLiteral("mission_rtl_confirmed")) {
         return Editor::tr("Autopilot Return confirmed");
@@ -654,8 +692,12 @@ QString DCLinkMissionEditor::runText() const
             }
         }
     } else if (state == QStringLiteral("completed")) {
-        details = reason == QStringLiteral("mission_rtl_confirmed") ? tr("Completed · RTL handed off")
-                                                                    : tr("Completed · Hold");
+        if (reason == QStringLiteral("mission_rtl_confirmed")) {
+            details = tr("Completed · RTL handed off");
+        } else {
+            details = _run.value(QStringLiteral("aircraft_profile")).toString() == QStringLiteral("ardupilot_plane")
+                ? tr("Completed · Loiter") : tr("Completed · Hold");
+        }
     } else if (state == QStringLiteral("canceled")) {
         details = tr("Canceled");
     } else {

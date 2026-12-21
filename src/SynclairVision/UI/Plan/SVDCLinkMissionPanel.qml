@@ -19,8 +19,13 @@ Rectangle {
                                                                      {})
     property bool addingWaypoints: false
     property bool _settingsExpanded: false
+    readonly property var _aircraftProfiles: [
+        { value: "auto", label: qsTr("Auto") },
+        { value: "px4_copter", label: qsTr("PX4 Copter") },
+        { value: "ardupilot_plane", label: qsTr("ArduPilot Plane") }
+    ]
     readonly property var _finishActions: [
-        { value: "hold", label: qsTr("Hold") },
+        { value: "hold", label: qsTr("Hold / Loiter") },
         { value: "rtl", label: qsTr("Autopilot Return (RTL)") },
         { value: "waypoint_one_hold", label: qsTr("Go to waypoint 1, then Hold") }
     ]
@@ -381,6 +386,36 @@ Rectangle {
                     Layout.fillWidth: true
                     text: root._settingsExpanded ? qsTr("Mission settings ▾") : qsTr("Mission settings ▸")
                     onClicked: root._settingsExpanded = !root._settingsExpanded
+                }
+
+                QGCLabel {
+                    visible: root._settingsExpanded
+                    text: qsTr("Mission aircraft")
+                }
+
+                QGCComboBox {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    enabled: root.editor.canEdit
+                    Accessible.name: qsTr("Mission aircraft")
+                    model: root._aircraftProfiles
+                    textRole: "label"
+                    currentIndex: root._aircraftProfiles.findIndex(entry => entry.value === root.editor.aircraftProfile)
+                    onActivated: index => {
+                        root.editor.aircraftProfile = root._aircraftProfiles[index].value
+                        currentIndex = Qt.binding(() => root._aircraftProfiles.findIndex(
+                            entry => entry.value === root.editor.aircraftProfile))
+                    }
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    visible: root._settingsExpanded
+                    font.pointSize: ScreenTools.smallFontPointSize
+                    text: root.editor.aircraftProfile === "ardupilot_plane"
+                        ? qsTr("Plane supports MAVLink waypoints and message steps, with a Loiter finish.")
+                        : qsTr("Auto uses the connected aircraft. Choose a type to restrict this saved mission.")
+                    wrapMode: Text.WordWrap
                 }
 
                 QGCLabel {

@@ -147,8 +147,19 @@ or silently fall back to MAVLink.
 
 ### Run a saved mission
 
-Use an armed, airborne PX4 multicopter in Hold or Position mode, with fresh
-HOME and global position. Save the route in **Plan → DCLink mission**. In the
+Set **Mission settings → Mission aircraft** in Plan. **Auto** uses the connected
+autopilot and airframe. **PX4 Copter** and **ArduPilot Plane** restrict a saved
+mission to that aircraft type. You can set this when creating an offline draft.
+
+Start with an armed, airborne aircraft and fresh HOME and global position. Use
+Hold or Position for PX4 Copter, or Loiter or Guided for ArduPilot Plane.
+Plane supports MAVLink waypoint routes, repeats, and message steps with
+**Hold / Loiter** as the finish. Set the waypoint acceptance radius larger
+than the plane's Guided loiter radius. MyGGNav, no-fly areas, alternative
+finishes, and other steps block Plane Start. Continue is available for
+eligible Copter runs.
+
+Save the route in **Plan → DCLink mission**. In the
 map-side **Fly View** command panel, open **DCLink Mission**. A single saved
 route is selected automatically. If there are several, choose a route.
 If QGC is connected to the aircraft reported by DCLink but another aircraft is
@@ -169,7 +180,7 @@ unavailable. Update the camera model or review the rule in Plan.
 
 The Fly View mission panel and status strip show the running mission, revision and waypoint
 progress separately from the draft. New saves affect the shared library, and an
-admitted run continues with the original route. **Cancel run** requests Hold
+admitted run continues with the original route. **Cancel run** requests Hold or Loiter
 for that run. The usual aircraft controls require an aircraft feed in QGC. The panel
 reports completion after the selected finish action hands control to the autopilot.
 

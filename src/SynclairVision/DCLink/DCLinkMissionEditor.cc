@@ -108,6 +108,12 @@ QVariantMap DCLinkMissionEditor::mission() const
     return _draft().value(QStringLiteral("mission")).toMap();
 }
 
+QString DCLinkMissionEditor::aircraftProfile() const
+{
+    const QVariantMap settings = mission().value(QStringLiteral("settings")).toMap();
+    return settings.value(QStringLiteral("aircraft_profile"), QStringLiteral("auto")).toString();
+}
+
 QString DCLinkMissionEditor::navigationBackend() const
 {
     const QVariantMap settings = mission().value(QStringLiteral("settings")).toMap();
@@ -239,6 +245,10 @@ QString DCLinkMissionEditor::_featureSaveReason(const QJsonObject& content) cons
     if (document.value(QStringLiteral("settings")).toObject().contains(QStringLiteral("navigation_backend")) &&
         !features.contains(QStringLiteral("mission_navigation_backend"))) {
         return tr("Update DCLink to save the mission navigation backend.");
+    }
+    if (document.value(QStringLiteral("settings")).toObject().contains(QStringLiteral("aircraft_profile")) &&
+        !features.contains(QStringLiteral("mission_aircraft_profile"))) {
+        return tr("Update DCLink to save the mission aircraft setting.");
     }
     if (document.contains(QStringLiteral("repeat_sections")) &&
         !features.contains(QStringLiteral("mission_repeat_sections"))) {
@@ -571,6 +581,14 @@ void DCLinkMissionEditor::setFinishAction(const QString& action)
     if (DCLinkMissionJson::validFinishAction(action)) {
         _setMissionSetting(QStringLiteral("finish_action"),
                            action == QStringLiteral("hold") ? QVariant() : QVariant(action));
+    }
+}
+
+void DCLinkMissionEditor::setAircraftProfile(const QString& profile)
+{
+    if (DCLinkMissionJson::validAircraftProfile(profile)) {
+        _setMissionSetting(QStringLiteral("aircraft_profile"),
+                           profile == QStringLiteral("auto") ? QVariant() : QVariant(profile));
     }
 }
 

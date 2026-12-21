@@ -24,6 +24,7 @@ bool parseObject(const QByteArray& json, QJsonObject& object, QString& error);
 QString validateMission(const QJsonObject& mission);
 bool validFinishAction(const QString& action);
 bool validNavigationBackend(const QString& backend);
+bool validAircraftProfile(const QString& profile);
 QString unsupportedMission(const QJsonObject& mission);
 QString validateRule(const QJsonObject& rule, const QJsonArray& waypoints, const QSet<QString>& areaIds);
 QString validateActions(const QJsonArray& actions, bool arrival);

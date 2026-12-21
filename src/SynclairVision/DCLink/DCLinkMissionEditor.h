@@ -23,6 +23,7 @@ class DCLinkMissionEditor final : public QObject
     Q_PROPERTY(QVariantList entries READ entries NOTIFY changed)
     Q_PROPERTY(QString currentEntry READ currentEntry NOTIFY changed)
     Q_PROPERTY(QVariantMap mission READ mission NOTIFY changed)
+    Q_PROPERTY(QString aircraftProfile READ aircraftProfile WRITE setAircraftProfile NOTIFY changed)
     Q_PROPERTY(QString navigationBackend READ navigationBackend WRITE setNavigationBackend NOTIFY changed)
     Q_PROPERTY(bool navigationBackendAvailable READ navigationBackendAvailable NOTIFY changed)
     Q_PROPERTY(QVariantList waypoints READ waypoints NOTIFY changed)
@@ -87,6 +88,7 @@ public:
     QString currentEntry() const;
     QVariantMap mission() const;
     QString navigationBackend() const;
+    QString aircraftProfile() const;
     bool navigationBackendAvailable() const;
     QVariantList waypoints() const;
     QVariantList areas() const;
@@ -153,6 +155,7 @@ public:
 
     void setSelectedWaypoint(int index);
     void setNavigationBackend(const QString& backend);
+    void setAircraftProfile(const QString& profile);
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void selectEntry(const QString& key);

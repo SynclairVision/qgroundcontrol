@@ -287,6 +287,12 @@ bool validNavigationBackend(const QString& backend)
     return backend == QStringLiteral("mavlink") || backend == QStringLiteral("myggnav");
 }
 
+bool validAircraftProfile(const QString& profile)
+{
+    return profile == QStringLiteral("auto") || profile == QStringLiteral("px4_copter") ||
+           profile == QStringLiteral("ardupilot_plane");
+}
+
 QString unsupportedMission(const QJsonObject& mission)
 {
     const QSet<QString> required{
@@ -308,11 +314,13 @@ QString unsupportedMission(const QJsonObject& mission)
         const QJsonValue gpsAge = settings.value(QStringLiteral("area_gps_max_age_s"));
         const QJsonValue finish = settings.value(QStringLiteral("finish_action"));
         const QJsonValue navigation = settings.value(QStringLiteral("navigation_backend"));
+        const QJsonValue aircraft = settings.value(QStringLiteral("aircraft_profile"));
         const int known = static_cast<int>(!gpsAge.isUndefined()) + static_cast<int>(!finish.isUndefined()) +
-                          static_cast<int>(!navigation.isUndefined());
+                          static_cast<int>(!navigation.isUndefined()) + static_cast<int>(!aircraft.isUndefined());
         if (known == 0 || known != settings.size() ||
             (!gpsAge.isUndefined() && !validInteger(gpsAge, 0, std::numeric_limits<int>::max())) ||
             (!finish.isUndefined() && !validFinishAction(finish.toString())) ||
+            (!aircraft.isUndefined() && !validAircraftProfile(aircraft.toString())) ||
             (!navigation.isUndefined() &&
              (!navigation.isString() || !validNavigationBackend(navigation.toString())))) {
             return QObject::tr("This mission contains unsupported settings. Read only.");
