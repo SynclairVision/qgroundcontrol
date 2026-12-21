@@ -687,7 +687,9 @@ QString DCLinkMissionEditor::runText() const
                 const QString id = event.value(QStringLiteral("command_id")).toString();
                 if (DCLinkMissionJson::validCommandId(id)) {
                     QString label = tr("Mission command");
-                    for (const QVariant& value : missionCommands()) {
+                    const QJsonObject capabilities = fresh() ? QJsonObject::fromVariantMap(_client->capabilities())
+                                                             : QJsonObject{};
+                    for (const QVariant& value : DCLinkMissionJson::compatibleCommands(capabilities)) {
                         const QVariantMap command = value.toMap();
                         if (command.value(QStringLiteral("id")).toString() == id) {
                             label = command.value(QStringLiteral("label")).toString();
