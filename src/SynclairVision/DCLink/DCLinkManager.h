@@ -67,6 +67,7 @@ public:
     QVariantMap targetView() const;
 
     Q_INVOKABLE bool startAction(const QString& command);
+    Q_INVOKABLE bool startHold(bool useMyggNav);
     void setSelectedVehicleId(int systemId);
 
 signals:
@@ -128,7 +129,8 @@ private:
     quint16 _nextReadRequestId();
     std::optional<quint16> _nextMutationRequestId();
     bool _sendStatus(quint16 requestId);
-    bool _sendCommand(quint16 requestId, quint8 action, int item, const QString& command = {});
+    bool _sendCommand(quint16 requestId, quint8 action, int item, const QString& command = {}, quint32 flags = 0);
+    bool _startAction(const QString& command, quint32 flags);
     void _pollTarget();
     std::optional<int> _aircraftContextId() const;
     void _clearTarget();
@@ -169,6 +171,7 @@ private:
     QHash<int, Observation> _observations;
     QSet<QString> _catalogNames;
     QHash<QString, QString> _catalogLabels;
+    quint32 _holdSourceFlags = 0;
     std::optional<Request> _statusRequest;
     std::optional<Request> _catalogRequest;
     std::optional<Request> _mutation;

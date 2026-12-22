@@ -183,8 +183,37 @@ Item {
                 Layout.minimumWidth: 0
                 text: commandRow.action.label
                 enabled: commandRow.action.enabled === true
-                description: commandRow.action.reason
+                description: commandRow.action.enabled && commandRow.action.holdSourceSelectable === true
+                    ? qsTr("Use the Hold source configured in DCLink") : commandRow.action.reason
                 onClicked: { if (root.client) root.client.startAction(commandRow.action.command) }
+            }
+
+            SVDCLinkButton {
+                id: holdSourceButton
+
+                Layout.preferredWidth: height
+                Accessible.name: qsTr("Choose Hold navigation source")
+                text: "▾"
+                description: qsTr("Choose a source for this Hold request")
+                visible: commandRow.action.holdSourceSelectable === true
+                enabled: commandRow.action.enabled === true
+                onClicked: holdSourceMenu.open()
+
+                QGCMenu {
+                    id: holdSourceMenu
+
+                    y: holdSourceButton.height
+
+                    QGCMenuItem {
+                        text: qsTr("Hold with autopilot")
+                        onTriggered: { if (root.client) root.client.startHold(false) }
+                    }
+
+                    QGCMenuItem {
+                        text: qsTr("Hold with MyggNav")
+                        onTriggered: { if (root.client) root.client.startHold(true) }
+                    }
+                }
             }
 
             SVDCLinkButton {

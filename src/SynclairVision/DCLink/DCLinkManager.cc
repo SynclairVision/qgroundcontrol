@@ -29,6 +29,9 @@ constexpr int VEHICLE_TIMEOUT_MS = 3500;
 constexpr int HEADING_TIMEOUT_MS = 1500;
 constexpr int MAX_CATALOG_ITEMS = 256;
 constexpr quint32 MUTATION_ID_COUNT = 32768;
+constexpr quint32 HOLD_SOURCE_SELECTABLE = 1u << 0;
+constexpr quint32 HOLD_SOURCE_AUTOPILOT = 1u << 1;
+constexpr quint32 HOLD_SOURCE_MYGGNAV = 1u << 2;
 
 template<std::size_t N>
 std::optional<QString> wireText(const char (&value)[N])
@@ -116,7 +119,7 @@ bool DCLinkManager::_sendStatus(quint16 requestId)
     return _digiview->connection()->sendMessage(message);
 }
 
-bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, const QString& command)
+bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, const QString& command, quint32 flags)
 {
     if (!_transportReady()) {
         return false;
@@ -129,6 +132,7 @@ bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, con
     payload.request_id = requestId;
     payload.action = action;
     payload.id = static_cast<quint16>(item);
+    payload.flags = flags;
     std::copy(name.cbegin(), name.cend(), std::begin(payload.name));
     mavlink_message_t message{};
     mavlink_msg_dclink_command_encode(_digiview->senderSystemId(), _digiview->senderComponentId(), &message, &payload);
@@ -139,6 +143,7 @@ void DCLinkManager::_resetCatalog()
 {
     _catalogNames.clear();
     _catalogLabels.clear();
+    _holdSourceFlags = 0;
     _catalogRequest.reset();
     _catalogReady = false;
     _catalogNextItem = 0;
@@ -424,6 +429,9 @@ void DCLinkManager::_receiveMessage(const mavlink_message_t& message)
         } else if (response.result == DCLINK_RESULT_NOT_FOUND) {
             _feedback = tr("This command is unavailable on DCLink.");
             _resetCatalog();
+        } else if (_mutation->command == QStringLiteral("copter/hold") &&
+                   wireText(response.label) == QStringLiteral("MyggNav position unavailable")) {
+            _feedback = tr("MyggNav position is unavailable. Wait for fresh prediction data.");
         } else {
             _feedback = tr("DCLink rejected the command.");
         }
@@ -456,6 +464,9 @@ void DCLinkManager::_receiveMessage(const mavlink_message_t& message)
         }
         _catalogNames.insert(*name);
         _catalogLabels.insert(*name, *label);
+        if (*name == QStringLiteral("copter/hold")) {
+            _holdSourceFlags = response.flags;
+        }
     }
     _catalogNextItem = requestedItem + 1;
     _catalogReady = requestedItem == _catalogCount;
@@ -727,15 +738,33 @@ QVariantList DCLinkManager::actions() const
     commands.sort();
     for (const auto& command : commands) {
         const auto reason = _actionReason(command);
+        const bool selectableHold = command == QStringLiteral("copter/hold") &&
+            _catalogReady && (_holdSourceFlags & HOLD_SOURCE_SELECTABLE);
         result.append(QVariantMap{{QStringLiteral("command"), command},
                                   {QStringLiteral("label"), _commandLabel(command)},
                                   {QStringLiteral("enabled"), reason.isEmpty()},
-                                  {QStringLiteral("reason"), reason}});
+                                  {QStringLiteral("reason"), reason},
+                                  {QStringLiteral("holdSourceSelectable"), selectableHold}});
     }
     return result;
 }
 
 bool DCLinkManager::startAction(const QString& command)
+{
+    return _startAction(command, 0);
+}
+
+bool DCLinkManager::startHold(bool useMyggNav)
+{
+    if (!_catalogReady || !(_holdSourceFlags & HOLD_SOURCE_SELECTABLE)) {
+        _feedback = tr("Hold source selection is unavailable.");
+        _notifyChanges();
+        return false;
+    }
+    return _startAction(QStringLiteral("copter/hold"), useMyggNav ? HOLD_SOURCE_MYGGNAV : HOLD_SOURCE_AUTOPILOT);
+}
+
+bool DCLinkManager::_startAction(const QString& command, quint32 flags)
 {
     _updateVehicle();
     const auto reason = _actionReason(command);
@@ -750,7 +779,7 @@ bool DCLinkManager::startAction(const QString& command)
         return false;
     }
     // Mutations are sent exactly once. Only read requests are eligible for retries.
-    if (!_sendCommand(*id, DCLINK_ACTION_START, 0, command)) {
+    if (!_sendCommand(*id, DCLINK_ACTION_START, 0, command, flags)) {
         _feedback = tr("The command could not be sent.");
         _notifyChanges();
         return false;

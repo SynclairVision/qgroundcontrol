@@ -53,9 +53,12 @@ Listing and favoriting commands does not require a vehicle. Start any advertised
 command when the aircraft and DCLink connection checks pass. Copter commands
 require a copter; plane commands require a plane. Other commands use the same
 Start action, with DCLink responsible for their command-specific prerequisites.
-Commands use their existing DCLink configuration; this panel does not edit
-parameters or supply additional command arguments. Acceptance confirms the
-request, not completion of the command.
+The main **Hold** button uses the source configured in DCLink. When DCLink
+supports source selection, the arrow beside Hold lets you choose **Hold with
+autopilot** or **Hold with MyggNav** for one request. MyggNav Hold requires a
+fresh prediction. A safety handoff to Hold uses confirmed autopilot Hold. A
+command acknowledgement confirms receipt. Check the reported command state for
+the outcome.
 
 New and reset settings start with only Cancel favorited. Existing saved favorites
 are preserved, including an empty list. Favorites use command identifiers, so a
