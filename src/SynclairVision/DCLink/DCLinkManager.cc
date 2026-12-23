@@ -132,7 +132,7 @@ bool DCLinkManager::_sendStatus(quint16 requestId)
 }
 
 bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, const QString& command, quint32 flags,
-                                const QByteArray& arguments)
+                                const QByteArray& arguments, quint32 hookBootId)
 {
     if (!_transportReady()) {
         return false;
@@ -145,7 +145,8 @@ bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, con
     }
     payload.request_id = requestId;
     payload.action = action;
-    payload.id = static_cast<quint16>(item);
+    payload.id = hookBootId ? static_cast<quint16>(hookBootId) : static_cast<quint16>(item);
+    payload.total = static_cast<quint16>(hookBootId >> 16);
     payload.flags = flags;
     std::copy(name.cbegin(), name.cend(), std::begin(payload.name));
     const auto labelBytes = std::min(arguments.size(), static_cast<qsizetype>(sizeof(payload.label)));
@@ -824,7 +825,7 @@ bool DCLinkManager::requestHookForm(const QString& command)
     _hookForm.clear();
     const auto id = _nextReadRequestId();
     if (!connected() || !_catalogReady || !_hookCommands.contains(command) ||
-        !_sendCommand(id, DCLINK_ACTION_GET, 0, command, HOOK_FORM)) {
+        !_sendCommand(id, DCLINK_ACTION_GET, 0, command, HOOK_FORM, {}, _catalogBootId)) {
         _finishHookRequest(tr("This hook command is unavailable."));
         return false;
     }
@@ -846,7 +847,7 @@ void DCLinkManager::runHookCommand(const QString& command, const QVariantMap& ar
         return;
     }
     const auto id = _nextMutationRequestId();
-    if (!id || !_sendCommand(*id, DCLINK_ACTION_START, 0, command, HOOK_FORM, encoded)) {
+    if (!id || !_sendCommand(*id, DCLINK_ACTION_START, 0, command, HOOK_FORM, encoded, _catalogBootId)) {
         _finishHookRequest(tr("The hook request could not be sent."));
         return;
     }

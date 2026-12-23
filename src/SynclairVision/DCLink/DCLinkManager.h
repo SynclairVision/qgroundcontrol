@@ -148,7 +148,7 @@ private:
     std::optional<quint16> _nextMutationRequestId();
     bool _sendStatus(quint16 requestId);
     bool _sendCommand(quint16 requestId, quint8 action, int item, const QString& command = {}, quint32 flags = 0,
-                      const QByteArray& arguments = {});
+                      const QByteArray& arguments = {}, quint32 hookBootId = 0);
     bool _startAction(const QString& command, quint32 flags);
     void _receiveHookReply(int item, int total, const QByteArray& part);
     void _finishHookRequest(const QString& feedback);
