@@ -167,6 +167,159 @@ Item {
         }
     }
 
+    Popup {
+        id: hookPopup
+
+        property string command
+        property string commandLabel
+        property string formError
+        readonly property var form: root.client && root.client.hookForm.command === command
+            ? root.client.hookForm : ({})
+        readonly property bool pending: root.client && root.client.hookPending
+        readonly property bool listed: root._actions.some(action => action.hookForm && action.command === command)
+
+        parent: Overlay.overlay
+        padding: ScreenTools.defaultFontPixelHeight * 0.6
+        width: Math.min(ScreenTools.defaultFontPixelHeight * 24, parent ? parent.width - padding * 2 : 0)
+        height: Math.min(formContents.implicitHeight + padding * 2, parent ? parent.height - padding * 2 : 0)
+        x: parent ? (parent.width - width) / 2 : 0
+        y: parent ? (parent.height - height) / 2 : 0
+        modal: true
+        focus: true
+
+        function submit() {
+            formError = ""
+            const argumentsByName = {}
+            for (let index = 0; index < argumentRows.count; ++index) {
+                const field = argumentRows.itemAt(index)
+                if (!field.valid) {
+                    formError = qsTr("Enter a valid value for %1.").arg(field.modelData.label)
+                    return
+                }
+                argumentsByName[field.modelData.name] = field.value
+            }
+            root.client.runHookCommand(command, argumentsByName)
+        }
+
+        QGCPalette { id: hookPalette }
+
+        background: Rectangle {
+            color: hookPalette.window
+            border.color: hookPalette.windowShadeLight
+            radius: ScreenTools.defaultBorderRadius
+        }
+
+        contentItem: ScrollView {
+            id: hookScroll
+
+            clip: true
+            contentWidth: availableWidth
+            contentHeight: formContents.implicitHeight
+
+            ColumnLayout {
+                id: formContents
+
+                width: hookScroll.availableWidth
+                spacing: root.margin
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    text: hookPopup.commandLabel
+                    textFormat: Text.PlainText
+                    font.bold: true
+                }
+
+                Repeater {
+                    id: argumentRows
+
+                    model: hookPopup.form.arguments || []
+
+                    delegate: ColumnLayout {
+                        id: fieldRow
+
+                        required property var modelData
+                        readonly property string type: modelData.type
+                        readonly property var value: type === "boolean" ? toggle.checked
+                            : type === "string" ? valueField.text : Number(valueField.text)
+                        readonly property bool valid: type === "boolean"
+                            || (valueField.text.trim().length > 0 && (type === "string"
+                                || (type === "number" && Number.isFinite(value))
+                                || (type === "integer" && Number.isInteger(value)
+                                    && value >= -2147483648 && value <= 2147483647)))
+
+                        Layout.fillWidth: true
+                        enabled: !hookPopup.pending
+                        spacing: root.margin
+
+                        QGCLabel {
+                            Layout.fillWidth: true
+                            visible: fieldRow.type !== "boolean"
+                            text: fieldRow.modelData.label
+                            textFormat: Text.PlainText
+                        }
+
+                        QGCTextField {
+                            id: valueField
+
+                            Layout.fillWidth: true
+                            visible: fieldRow.type !== "boolean"
+                            Accessible.name: fieldRow.modelData.label
+                        }
+
+                        QGCCheckBox {
+                            id: toggle
+
+                            Layout.fillWidth: true
+                            visible: fieldRow.type === "boolean"
+                            text: fieldRow.modelData.label
+                            contentItem: QGCLabel {
+                                leftPadding: toggle.indicator.width + toggle.spacing
+                                text: toggle.text
+                                textFormat: Text.PlainText
+                            }
+                        }
+                    }
+                }
+
+                QGCLabel {
+                    Layout.fillWidth: true
+                    text: hookPopup.formError || (root.client ? root.client.hookFeedback : "")
+                    visible: text.length > 0
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    SVDCLinkButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Close")
+                        onClicked: hookPopup.close()
+                    }
+
+                    SVDCLinkButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Reload form")
+                        visible: hookPopup.listed && hookPopup.form.available !== true && !hookPopup.pending
+                        onClicked: {
+                            if (root.client)
+                                root.client.requestHookForm(hookPopup.command)
+                        }
+                    }
+
+                    SVDCLinkButton {
+                        Layout.fillWidth: true
+                        text: qsTr("Run")
+                        visible: hookPopup.form.available === true
+                        enabled: !hookPopup.pending
+                        onClicked: hookPopup.submit()
+                    }
+                }
+            }
+        }
+    }
+
     component CommandRow: ColumnLayout {
         id: commandRow
 
@@ -185,7 +338,20 @@ Item {
                 enabled: commandRow.action.enabled === true
                 description: commandRow.action.enabled && commandRow.action.holdSourceSelectable === true
                     ? qsTr("Use the Hold source configured in DCLink") : commandRow.action.reason
-                onClicked: { if (root.client) root.client.startAction(commandRow.action.command) }
+                onClicked: {
+                    if (!root.client)
+                        return
+                    if (commandRow.action.hookForm === true) {
+                        if (root.client.requestHookForm(commandRow.action.command)) {
+                            hookPopup.command = commandRow.action.command
+                            hookPopup.commandLabel = commandRow.action.label
+                            hookPopup.formError = ""
+                            hookPopup.open()
+                        }
+                    } else {
+                        root.client.startAction(commandRow.action.command)
+                    }
+                }
             }
 
             SVDCLinkButton {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QtCore/QByteArray>
 #include <QtCore/QDeadlineTimer>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QHash>
@@ -41,6 +42,9 @@ class DCLinkManager final : public QObject
     Q_PROPERTY(QString availabilityReason READ availabilityReason NOTIFY availabilityReasonChanged)
     Q_PROPERTY(QVariantList actions READ actions NOTIFY actionsChanged)
     Q_PROPERTY(QVariantMap targetView READ targetView NOTIFY targetViewChanged)
+    Q_PROPERTY(QVariantMap hookForm READ hookForm NOTIFY hookCommandChanged)
+    Q_PROPERTY(QString hookFeedback READ hookFeedback NOTIFY hookCommandChanged)
+    Q_PROPERTY(bool hookPending READ hookPending NOTIFY hookCommandChanged)
 
 public:
     explicit DCLinkManager(DigiviewManager* digiview, QObject* parent = nullptr);
@@ -65,9 +69,14 @@ public:
     QString availabilityReason() const;
     QVariantList actions() const;
     QVariantMap targetView() const;
+    QVariantMap hookForm() const { return _hookForm; }
+    QString hookFeedback() const { return _hookFeedback; }
+    bool hookPending() const { return _hookRequest.has_value(); }
 
     Q_INVOKABLE bool startAction(const QString& command);
     Q_INVOKABLE bool startHold(bool useMyggNav);
+    Q_INVOKABLE bool requestHookForm(const QString& command);
+    Q_INVOKABLE void runHookCommand(const QString& command, const QVariantMap& arguments);
     void setSelectedVehicleId(int systemId);
 
 signals:
@@ -88,6 +97,7 @@ signals:
     void availabilityReasonChanged();
     void actionsChanged();
     void targetViewChanged();
+    void hookCommandChanged();
 
 private:
     enum class VehicleKind { Unknown, Copter, Plane };
@@ -103,6 +113,14 @@ private:
     struct Observation {
         quint8 type = 0;
         QElapsedTimer age;
+    };
+
+    struct HookRequest {
+        quint16 id;
+        bool run;
+        QDeadlineTimer deadline;
+        int total = 0;
+        QHash<int, QByteArray> parts;
     };
 
     struct Properties {
@@ -129,8 +147,11 @@ private:
     quint16 _nextReadRequestId();
     std::optional<quint16> _nextMutationRequestId();
     bool _sendStatus(quint16 requestId);
-    bool _sendCommand(quint16 requestId, quint8 action, int item, const QString& command = {}, quint32 flags = 0);
+    bool _sendCommand(quint16 requestId, quint8 action, int item, const QString& command = {}, quint32 flags = 0,
+                      const QByteArray& arguments = {});
     bool _startAction(const QString& command, quint32 flags);
+    void _receiveHookReply(int item, int total, const QByteArray& part);
+    void _finishHookRequest(const QString& feedback);
     void _pollTarget();
     std::optional<int> _aircraftContextId() const;
     void _clearTarget();
@@ -171,7 +192,13 @@ private:
     QHash<int, Observation> _observations;
     QSet<QString> _catalogNames;
     QHash<QString, QString> _catalogLabels;
+    QSet<QString> _hookCommands;
+    std::optional<HookRequest> _hookRequest;
+    QVariantMap _hookForm;
+    QString _hookCommand;
+    QString _hookFeedback;
     quint32 _holdSourceFlags = 0;
+    quint32 _catalogBootId = 0;
     std::optional<Request> _statusRequest;
     std::optional<Request> _catalogRequest;
     std::optional<Request> _mutation;

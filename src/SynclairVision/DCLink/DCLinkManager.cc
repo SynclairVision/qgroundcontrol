@@ -1,6 +1,8 @@
 #include "DCLinkManager.h"
 
 #include <QtCore/QByteArrayView>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QRandomGenerator>
 #include <QtCore/QStringConverter>
 #include <QtCore/QVariantMap>
@@ -32,6 +34,9 @@ constexpr quint32 MUTATION_ID_COUNT = 32768;
 constexpr quint32 HOLD_SOURCE_SELECTABLE = 1u << 0;
 constexpr quint32 HOLD_SOURCE_AUTOPILOT = 1u << 1;
 constexpr quint32 HOLD_SOURCE_MYGGNAV = 1u << 2;
+constexpr quint32 HOOK_FORM = 1u << 3;
+constexpr int MAX_HOOK_REPLY_BYTES = 4096;
+constexpr int MAX_HOOK_REPLY_PARTS = 29;
 
 template<std::size_t N>
 std::optional<QString> wireText(const char (&value)[N])
@@ -40,6 +45,13 @@ std::optional<QString> wireText(const char (&value)[N])
     QStringDecoder decoder(QStringDecoder::Utf8);
     const QString text = decoder(QByteArrayView(value, end - std::begin(value)));
     return decoder.hasError() ? std::nullopt : std::optional<QString>(text);
+}
+
+template<std::size_t N>
+QByteArray wireBytes(const char (&value)[N])
+{
+    const auto end = std::find(std::begin(value), std::end(value), '\0');
+    return QByteArray(value, end - std::begin(value));
 }
 
 }  // namespace
@@ -119,14 +131,16 @@ bool DCLinkManager::_sendStatus(quint16 requestId)
     return _digiview->connection()->sendMessage(message);
 }
 
-bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, const QString& command, quint32 flags)
+bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, const QString& command, quint32 flags,
+                                const QByteArray& arguments)
 {
     if (!_transportReady()) {
         return false;
     }
     mavlink_dclink_command_t payload{};
     const auto name = command.toUtf8();
-    if (name.size() > static_cast<qsizetype>(sizeof(payload.name))) {
+    if (name.size() > static_cast<qsizetype>(sizeof(payload.name)) ||
+        arguments.size() > static_cast<qsizetype>(sizeof(payload.label) + sizeof(payload.section))) {
         return false;
     }
     payload.request_id = requestId;
@@ -134,6 +148,9 @@ bool DCLinkManager::_sendCommand(quint16 requestId, quint8 action, int item, con
     payload.id = static_cast<quint16>(item);
     payload.flags = flags;
     std::copy(name.cbegin(), name.cend(), std::begin(payload.name));
+    const auto labelBytes = std::min(arguments.size(), static_cast<qsizetype>(sizeof(payload.label)));
+    std::copy_n(arguments.cbegin(), labelBytes, std::begin(payload.label));
+    std::copy(arguments.cbegin() + labelBytes, arguments.cend(), std::begin(payload.section));
     mavlink_message_t message{};
     mavlink_msg_dclink_command_encode(_digiview->senderSystemId(), _digiview->senderComponentId(), &message, &payload);
     return _digiview->connection()->sendMessage(message);
@@ -144,6 +161,15 @@ void DCLinkManager::_resetCatalog()
     _catalogNames.clear();
     _catalogLabels.clear();
     _holdSourceFlags = 0;
+    _catalogBootId = 0;
+    _hookCommands.clear();
+    if (!_hookCommand.isEmpty()) {
+        const auto text = _hookRequest && _hookRequest->run
+            ? tr("Connection changed. The hook command outcome is unknown.")
+            : tr("The catalog changed. Reopen this command when it is available.");
+        _hookForm.clear();
+        _finishHookRequest(text);
+    }
     _catalogRequest.reset();
     _catalogReady = false;
     _catalogNextItem = 0;
@@ -318,6 +344,10 @@ void DCLinkManager::_tick()
     if (_mutation && _mutation->deadline.hasExpired()) {
         _markOutcomeUnknown();
     }
+    if (_hookRequest && _hookRequest->deadline.hasExpired()) {
+        _finishHookRequest(_hookRequest->run ? tr("No hook result arrived. Check the outcome before trying again.")
+                                             : tr("The form could not be loaded. Try reloading it."));
+    }
     if (_statusRequest && _statusRequest->deadline.hasExpired()) {
         _statusRequest.reset();
     }
@@ -331,17 +361,18 @@ void DCLinkManager::_tick()
 
     if (_catalogRequest && _catalogRequest->deadline.hasExpired()) {
         if (_catalogRequest->attempts >= 3 ||
-            !_sendCommand(_catalogRequest->id, DCLINK_ACTION_GET, _catalogRequest->item)) {
+            !_sendCommand(_catalogRequest->id, DCLINK_ACTION_GET, _catalogRequest->item, {}, HOOK_FORM)) {
             _catalogFailed(tr("DCLink command list could not be read."));
         } else {
             ++_catalogRequest->attempts;
             _catalogRequest->deadline = QDeadlineTimer(1500);
         }
     }
-    if (_connected && !_catalogReady && !_catalogRequest && _catalogRetry.hasExpired()) {
+    if (_connected && !_catalogRequest && _catalogRetry.hasExpired()) {
         const auto id = _nextReadRequestId();
-        if (_sendCommand(id, DCLINK_ACTION_GET, _catalogNextItem)) {
-            _catalogRequest = Request{.id = id, .item = _catalogNextItem};
+        const int item = _catalogReady ? 0 : _catalogNextItem;
+        if (_sendCommand(id, DCLINK_ACTION_GET, item, {}, HOOK_FORM)) {
+            _catalogRequest = Request{.id = id, .item = item};
         } else {
             _catalogFailed(tr("DCLink command list could not be requested."));
         }
@@ -413,6 +444,16 @@ void DCLinkManager::_receiveMessage(const mavlink_message_t& message)
     }
     mavlink_dclink_command_t response{};
     mavlink_msg_dclink_command_decode(&message, &response);
+    if (_hookRequest && response.request_id == _hookRequest->id) {
+        if (response.action == DCLINK_ACTION_ITEM && response.flags == HOOK_FORM &&
+            response.result == DCLINK_RESULT_OK) {
+            const auto part = wireBytes(response.name) + wireBytes(response.label) + wireBytes(response.section);
+            _receiveHookReply(response.id, response.total, part);
+        } else if (response.action == DCLINK_ACTION_ERROR) {
+            _finishHookRequest(tr("DCLink rejected the hook request."));
+        }
+        return;
+    }
     const auto name = wireText(response.name);
     if (!name) {
         return;
@@ -454,7 +495,15 @@ void DCLinkManager::_receiveMessage(const mavlink_message_t& message)
 
     _catalogRequest.reset();
     if (requestedItem == 0) {
+        if (_catalogReady && response.total == _catalogCount && response.flags == _catalogBootId) {
+            _catalogRetry = QDeadlineTimer(4000);
+            return;
+        }
+        if (_catalogReady) {
+            _resetCatalog();
+        }
         _catalogCount = response.total;
+        _catalogBootId = response.flags;
     } else {
         const auto label = wireText(response.label);
         if (!label) {
@@ -467,11 +516,15 @@ void DCLinkManager::_receiveMessage(const mavlink_message_t& message)
         if (*name == QStringLiteral("copter/hold")) {
             _holdSourceFlags = response.flags;
         }
+        if (response.flags & HOOK_FORM) {
+            _hookCommands.insert(*name);
+        }
     }
     _catalogNextItem = requestedItem + 1;
     _catalogReady = requestedItem == _catalogCount;
     if (_catalogReady) {
         _catalogError.clear();
+        _catalogRetry = QDeadlineTimer(4000);
     }
     _notifyChanges();
 }
@@ -712,6 +765,10 @@ QString DCLinkManager::availabilityReason() const
 
 QString DCLinkManager::_actionReason(const QString& command) const
 {
+    if (_hookCommands.contains(command)) {
+        if (!connected()) return statusText();
+        return _catalogReady ? QString() : tr("Reading available DCLink commands.");
+    }
     const auto reason = availabilityReason();
     if (!reason.isEmpty()) return reason;
     if (!_catalogNames.contains(command)) {
@@ -744,6 +801,7 @@ QVariantList DCLinkManager::actions() const
                                   {QStringLiteral("label"), _commandLabel(command)},
                                   {QStringLiteral("enabled"), reason.isEmpty()},
                                   {QStringLiteral("reason"), reason},
+                                  {QStringLiteral("hookForm"), _hookCommands.contains(command)},
                                   {QStringLiteral("holdSourceSelectable"), selectableHold}});
     }
     return result;
@@ -751,7 +809,97 @@ QVariantList DCLinkManager::actions() const
 
 bool DCLinkManager::startAction(const QString& command)
 {
+    if (_hookCommands.contains(command)) {
+        return false;
+    }
     return _startAction(command, 0);
+}
+
+bool DCLinkManager::requestHookForm(const QString& command)
+{
+    if (_hookRequest) {
+        return _hookCommand == command;
+    }
+    _hookCommand = command;
+    _hookForm.clear();
+    const auto id = _nextReadRequestId();
+    if (!connected() || !_catalogReady || !_hookCommands.contains(command) ||
+        !_sendCommand(id, DCLINK_ACTION_GET, 0, command, HOOK_FORM)) {
+        _finishHookRequest(tr("This hook command is unavailable."));
+        return false;
+    }
+    _hookRequest = HookRequest{.id = id, .run = false, .deadline = QDeadlineTimer(4000), .parts = {}};
+    _hookFeedback = tr("Loading the command form…");
+    emit hookCommandChanged();
+    return true;
+}
+
+void DCLinkManager::runHookCommand(const QString& command, const QVariantMap& arguments)
+{
+    if (_hookRequest || _hookCommand != command || !connected() || !_catalogReady ||
+        !_hookCommands.contains(command) || !_hookForm.value(QStringLiteral("available")).toBool()) {
+        return;
+    }
+    const auto encoded = QJsonDocument(QJsonObject::fromVariantMap(arguments)).toJson(QJsonDocument::Compact);
+    if (encoded.size() > 80) {
+        _finishHookRequest(tr("Use shorter values. The command accepts up to 80 bytes of JSON arguments."));
+        return;
+    }
+    const auto id = _nextMutationRequestId();
+    if (!id || !_sendCommand(*id, DCLINK_ACTION_START, 0, command, HOOK_FORM, encoded)) {
+        _finishHookRequest(tr("The hook request could not be sent."));
+        return;
+    }
+    _hookRequest = HookRequest{.id = *id, .run = true, .deadline = QDeadlineTimer(65000), .parts = {}};
+    _hookFeedback = tr("Waiting for the hook result…");
+    emit hookCommandChanged();
+}
+
+void DCLinkManager::_receiveHookReply(int item, int total, const QByteArray& part)
+{
+    auto& request = *_hookRequest;
+    if (total < 1 || total > MAX_HOOK_REPLY_PARTS || item < 1 || item > total || part.isEmpty() ||
+        (request.total != 0 && request.total != total) ||
+        (request.parts.contains(item) && request.parts.value(item) != part)) {
+        _finishHookRequest(tr("DCLink returned an invalid hook reply."));
+        return;
+    }
+    request.total = total;
+    request.parts.insert(item, part);
+    if (request.parts.size() != total) {
+        return;
+    }
+    QByteArray data;
+    for (int index = 1; index <= total; ++index) {
+        data.append(request.parts.value(index));
+    }
+    const auto reply = data.size() <= MAX_HOOK_REPLY_BYTES ? QJsonDocument::fromJson(data).object() : QJsonObject();
+    auto result = reply.value(QStringLiteral("result"));
+    const auto ok = reply.value(QStringLiteral("ok"));
+    if (!ok.isBool() || (ok.toBool() && !result.isObject())) {
+        _finishHookRequest(tr("DCLink returned an invalid hook reply."));
+    } else if (!ok.toBool()) {
+        _finishHookRequest(reply.value(QStringLiteral("error")).toString(tr("The hook request failed.")));
+    } else if (request.run) {
+        _finishHookRequest(QString::fromUtf8(QJsonDocument(result.toObject()).toJson().trimmed()));
+    } else {
+        const auto form = result.toObject();
+        if (form.value(QStringLiteral("command")).toString() != _hookCommand ||
+            !form.value(QStringLiteral("arguments")).isArray() || !form.value(QStringLiteral("available")).isBool()) {
+            _finishHookRequest(tr("DCLink returned an invalid command form."));
+            return;
+        }
+        _hookForm = form.toVariantMap();
+        _finishHookRequest(form.value(QStringLiteral("available")).toBool() ? QString()
+            : tr("The hook is starting or unavailable. Reload the form to check again."));
+    }
+}
+
+void DCLinkManager::_finishHookRequest(const QString& feedback)
+{
+    _hookRequest.reset();
+    _hookFeedback = feedback;
+    emit hookCommandChanged();
 }
 
 bool DCLinkManager::startHold(bool useMyggNav)
